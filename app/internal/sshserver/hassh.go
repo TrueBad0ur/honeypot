@@ -5,7 +5,6 @@ import (
 	"crypto/md5"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -149,8 +148,7 @@ func parseKexInit(payload []byte) (kexInitInfo, bool) {
 	return info, true
 }
 
-func newSniffConn(conn net.Conn, log *servicelog.Log, ip string, onClose func()) net.Conn {
-	connID := fmt.Sprintf("%x", time.Now().UnixNano())
+func newSniffConn(conn net.Conn, log *servicelog.Log, ip, connID string, onClose func()) net.Conn {
 	parser := &sshHandshakeParser{}
 	parser.onDone = func(banner string, info kexInitInfo) {
 		if log == nil {

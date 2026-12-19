@@ -34,13 +34,14 @@ const (
 )
 
 type Server struct {
-	cfg   config.Config
-	log   *servicelog.Log
-	ssh   *ssh.Server
-	wg    sync.WaitGroup
-	mu    sync.Mutex
-	state map[string]*shell.Session
-	auth  map[string]string
+	cfg     config.Config
+	log     *servicelog.Log
+	ssh     *ssh.Server
+	wg      sync.WaitGroup
+	mu      sync.Mutex
+	state   map[string]*shell.Session
+	auth    map[string]string
+	connIDs map[string]string
 }
 
 func New(cfg config.Config, svcLog *servicelog.Log) (*Server, error) {
@@ -49,10 +50,11 @@ func New(cfg config.Config, svcLog *servicelog.Log) (*Server, error) {
 		return nil, err
 	}
 	srv := &Server{
-		cfg:   cfg,
-		log:   svcLog,
-		state: map[string]*shell.Session{},
-		auth:  map[string]string{},
+		cfg:     cfg,
+		log:     svcLog,
+		state:   map[string]*shell.Session{},
+		auth:    map[string]string{},
+		connIDs: map[string]string{},
 	}
 	srv.ssh = &ssh.Server{
 		Addr:                       net.JoinHostPort(cfg.Host.String(), strconv.Itoa(int(cfg.Port))),
@@ -66,7 +68,11 @@ func New(cfg config.Config, svcLog *servicelog.Log) (*Server, error) {
 		ConnCallback: func(ctx ssh.Context, conn net.Conn) net.Conn {
 			ip, _ := remoteHostPort(conn.RemoteAddr())
 			key := connKey(conn.RemoteAddr())
-			return newSniffConn(conn, svcLog, ip, func() { srv.dropConnection(key) })
+			connID := fmt.Sprintf("%x", time.Now().UnixNano())
+			srv.mu.Lock()
+			srv.connIDs[key] = connID
+			srv.mu.Unlock()
+			return newSniffConn(conn, svcLog, ip, connID, func() { srv.dropConnection(key) })
 		},
 		SessionRequestCallback: func(sess ssh.Session, requestType string) bool {
 			switch requestType {
@@ -84,6 +90,7 @@ func New(cfg config.Config, svcLog *servicelog.Log) (*Server, error) {
 				Service:  "ssh",
 				RemoteIP: remoteIP(ctx.RemoteAddr()),
 				Protocol: "ssh",
+				ConnID:   srv.connIDFor(ctx.RemoteAddr()),
 				Method:   "pty",
 				Path:     pty.Term,
 				Status:   200,
@@ -160,6 +167,13 @@ func (s *Server) authMethod(addr net.Addr) string {
 	return s.auth[key]
 }
 
+func (s *Server) connIDFor(addr net.Addr) string {
+	key := connKey(addr)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.connIDs[key]
+}
+
 func (s *Server) getSessionState(sess ssh.Session) *shell.Session {
 	sid := sess.Context().SessionID()
 	persona := shell.PersonaForSession(sid)
@@ -183,6 +197,7 @@ func (s *Server) dropConnection(key string) {
 	s.mu.Lock()
 	delete(s.state, key)
 	delete(s.auth, key)
+	delete(s.connIDs, key)
 	s.mu.Unlock()
 }
 
@@ -199,6 +214,7 @@ func (s *Server) logSessionRequest(sess ssh.Session, reqType string) {
 		Service:  "ssh",
 		RemoteIP: remoteIP(sess.RemoteAddr()),
 		Protocol: "ssh",
+		ConnID:   s.connIDFor(sess.RemoteAddr()),
 		Method:   "request",
 		Path:     reqType,
 		Status:   200,
@@ -212,6 +228,7 @@ func (s *Server) handleSubsystemDefault(sess ssh.Session) {
 		Service:  "ssh",
 		RemoteIP: remoteIP(sess.RemoteAddr()),
 		Protocol: "ssh",
+		ConnID:   s.connIDFor(sess.RemoteAddr()),
 		Method:   "subsystem",
 		Path:     sess.Subsystem(),
 		Status:   200,
@@ -229,6 +246,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 
 	ctx := sess.Context()
 	sid := ctx.SessionID()
+	connID := s.connIDFor(sess.RemoteAddr())
 	persona := shell.PersonaForSession(sid)
 	hostname := s.hostnameFor(persona)
 	ip := remoteIP(sess.RemoteAddr())
@@ -255,6 +273,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 			Service:  "ssh",
 			RemoteIP: ip,
 			Protocol: "ssh",
+			ConnID:   connID,
 			Method:   "session",
 			Path:     "start",
 			Status:   200,
@@ -276,6 +295,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 			Service:  "ssh",
 			RemoteIP: ip,
 			Protocol: "ssh",
+			ConnID:   connID,
 			Method:   "env",
 			Path:     "env",
 			Status:   200,
@@ -303,6 +323,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 			Service:    "ssh",
 			RemoteIP:   ip,
 			Protocol:   "ssh",
+			ConnID:     connID,
 			Method:     "session",
 			Path:       "end",
 			Status:     200,
@@ -339,6 +360,7 @@ func (s *Server) logAuthEvent(ctx ssh.Context, method, body, pubKey, fingerprint
 		Service:   "ssh",
 		RemoteIP:  ip,
 		Protocol:  "ssh",
+		ConnID:    s.connIDFor(ctx.RemoteAddr()),
 		Method:    method,
 		Path:      ctx.User(),
 		Status:    200,
@@ -396,6 +418,7 @@ func (s *Server) logCommand(sess ssh.Session, session *shell.Session, command, r
 		Service:    "ssh",
 		RemoteIP:   ip,
 		Protocol:   "ssh",
+		ConnID:     s.connIDFor(sess.RemoteAddr()),
 		Method:     "command",
 		Path:       command,
 		Status:     200,

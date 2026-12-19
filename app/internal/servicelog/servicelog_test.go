@@ -13,6 +13,37 @@ func dayPath(dir, svc string, ts int64) string {
 	return filepath.Join(dir, time.Unix(ts, 0).UTC().Format("2006-01-02"), svc+".jsonl")
 }
 
+func TestSessionEvents(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2021, 1, 15, 10, 0, 0, 0, time.UTC).Unix()
+	events := []Event{
+		{Time: base, Service: "ssh", RemoteIP: "1.2.3.4", Method: "handshake", ConnID: "conn1", Body: "SSH-2.0-Go"},
+		{Time: base + 2, Service: "ssh", RemoteIP: "1.2.3.4", Method: "command", Path: "uname", ConnID: "conn1", Extra: map[string]string{"session_id": "sid1"}},
+		{Time: base + 1, Service: "ssh", RemoteIP: "1.2.3.4", Method: "password", Path: "root", ConnID: "conn1", Extra: map[string]string{"session_id": "sid1"}},
+		{Time: base + 86400, Service: "ssh", RemoteIP: "1.2.3.4", Method: "command", Path: "other", Extra: map[string]string{"session_id": "sid2"}},
+	}
+	for _, ev := range events {
+		if err := l.Write(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := l.SessionEvents("ssh", "sid1", "conn1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Method != "handshake" || got[1].Method != "password" || got[2].Path != "uname" {
+		t.Fatalf("session events = %+v", got)
+	}
+	got, err = l.SessionEvents("ssh", "sid2", "")
+	if err != nil || len(got) != 1 || got[0].Path != "other" {
+		t.Fatalf("sid2 events = %+v err=%v", got, err)
+	}
+}
+
 func TestWriteSeparateFilesAndQuery(t *testing.T) {
 	dir := t.TempDir()
 	l, err := Open(dir)

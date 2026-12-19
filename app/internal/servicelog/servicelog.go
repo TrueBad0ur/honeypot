@@ -484,6 +484,34 @@ func (l *Log) Stream(f Filter, fn func(Event) error) error {
 	return nil
 }
 
+// SessionEvents returns all events for one SSH session/connection ordered chronologically.
+func (l *Log) SessionEvents(service, sessionID, connID string) ([]Event, error) {
+	svc := ""
+	if service != "" && service != "all" {
+		svc = safeService(service)
+	}
+	days, err := l.dateDirs("", "")
+	if err != nil {
+		return nil, err
+	}
+	var result []Event
+	for i := len(days) - 1; i >= 0; i-- {
+		for _, path := range l.dayFiles(days[i], svc) {
+			if err := scanFile(path, func(ev Event) bool {
+				if (sessionID != "" && ev.Extra["session_id"] == sessionID) ||
+					(connID != "" && ev.ConnID == connID) {
+					result = append(result, ev)
+				}
+				return true
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	sort.SliceStable(result, func(i, j int) bool { return result[i].Time < result[j].Time })
+	return result, nil
+}
+
 // Stats aggregates counts across all matching events.
 type StatsResult struct {
 	Total         int            `json:"total"`

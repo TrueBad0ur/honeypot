@@ -29,6 +29,7 @@ func (s *Server) logUploadData(sess ssh.Session, filename, source string, totalS
 		Service:  "ssh",
 		RemoteIP: remoteIP(sess.RemoteAddr()),
 		Protocol: "ssh",
+		ConnID:   s.connIDFor(sess.RemoteAddr()),
 		Method:   "upload",
 		Path:     filename,
 		Status:   200,

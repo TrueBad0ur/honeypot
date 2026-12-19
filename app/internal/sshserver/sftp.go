@@ -97,6 +97,7 @@ func (s *Server) handleSFTP(sess ssh.Session) {
 			Service:  "ssh",
 			RemoteIP: remoteIP(sess.RemoteAddr()),
 			Protocol: "ssh",
+			ConnID:   s.connIDFor(sess.RemoteAddr()),
 			Method:   "subsystem",
 			Path:     "sftp",
 			Status:   200,

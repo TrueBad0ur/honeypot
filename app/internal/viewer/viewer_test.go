@@ -574,3 +574,40 @@ func TestViewerAuthEventLogging(t *testing.T) {
 		t.Fatalf("auth-success total = %+v", success)
 	}
 }
+
+func TestViewerSessionEndpoint(t *testing.T) {
+	logDir := t.TempDir()
+	log, err := servicelog.Open(logDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2021, 1, 15, 10, 0, 0, 0, time.UTC).Unix()
+	for _, ev := range []servicelog.Event{
+		{Time: base, Service: "ssh", RemoteIP: "1.2.3.4", Protocol: "ssh", Method: "handshake", ConnID: "conn1", Path: "ssh", Body: "SSH-2.0-Go"},
+		{Time: base + 1, Service: "ssh", RemoteIP: "1.2.3.4", Protocol: "ssh", Method: "password", ConnID: "conn1", Path: "admin", Body: "root@123", Extra: map[string]string{"session_id": "sid1"}},
+		{Time: base + 2, Service: "ssh", RemoteIP: "1.2.3.4", Protocol: "ssh", Method: "command", ConnID: "conn1", Path: "uptime", Extra: map[string]string{"session_id": "sid1"}},
+	} {
+		if err := log.Write(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := newTestHandler(t, log)
+	rec := authedGet(handler, "/api/session?sid=sid1&conn=conn1", "")
+	if rec.Code != 200 {
+		t.Fatalf("session status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Events []servicelog.Event `json:"events"`
+		Count  int                `json:"count"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Count != 3 || len(payload.Events) != 3 ||
+		payload.Events[0].Method != "handshake" || payload.Events[1].Method != "password" || payload.Events[2].Path != "uptime" {
+		t.Fatalf("session payload = %+v", payload)
+	}
+	if rec := authedGet(handler, "/api/session", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing params = %d", rec.Code)
+	}
+}

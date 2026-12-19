@@ -73,6 +73,14 @@
   .meta-label { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.03em; }
   .meta-value { word-break:break-all; }
   .detail-section-title { color:var(--accent); font-size:11px; margin:0 0 3px; text-transform:uppercase; letter-spacing:.04em; }
+  .session-timeline { display:flex; flex-direction:column; gap:8px; }
+  .tl-event { border:1px solid var(--border); border-radius:6px; padding:8px; background:var(--panel); }
+  .tl-head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; margin-bottom:4px; }
+  .tl-time { color:var(--muted); font-size:11px; white-space:nowrap; }
+  .tl-sub { color:var(--muted); font-size:12px; word-break:break-all; }
+  .tl-body { margin-top:4px; }
+  .tl-cmd { font-weight:600; white-space:pre-wrap; word-break:break-all; }
+  .session-counts { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
   .pager { padding:0 18px 24px; }
   .overlay { position:fixed; inset:0; background:rgba(0,0,0,.62); z-index:50; display:flex; align-items:flex-start; justify-content:center; padding:24px 12px; overflow:auto; }
   .dossier-panel { background:var(--bg); border:1px solid var(--border); border-radius:10px; width:min(920px, 100%); max-height:calc(100vh - 48px); display:flex; flex-direction:column; box-shadow:0 18px 60px rgba(0,0,0,.5); }
@@ -141,6 +149,7 @@
     </select>
   </label>
   <label class="checkbox"><input id="f-aggregate" type="checkbox"> Aggregate repeats</label>
+  <label class="checkbox"><input id="f-group-ssh" type="checkbox" checked> Group SSH sessions</label>
   <label class="checkbox"><input id="f-live" type="checkbox"> Live (5s)</label>
   <button id="apply" type="button">Apply</button>
   <button id="reset" class="secondary" type="button">Reset</button>
@@ -275,6 +284,8 @@ let state = {
   baseParams: new URLSearchParams(),
   limit: 500,
   aggregate: false,
+  groupSSH: true,
+  renderedSessions: 0,
   liveTimer: null,
   dossierSeq: 0
 };
@@ -348,15 +359,452 @@ function ipCell(ev) {
 
 function protoMethodCell(ev) {
   const td = el('td', null, 'mono');
+  let method = ev.method || '';
+  if ((ev.service || '') === 'ssh') {
+    if (method === 'handshake') method = 'connect';
+    else if (isSSHAuthMethod(method)) method = 'login (' + method + ')';
+  }
   const parts = [];
   if (ev.protocol) parts.push(ev.protocol);
-  if (ev.method) parts.push(ev.method);
+  if (method) parts.push(method);
   td.textContent = parts.join(' / ') || '—';
   return td;
 }
 
 function pathCell(ev) {
+  const ex = ev.extra || {};
+  if ((ev.service || '') === 'ssh') {
+    const td = el('td', null, 'path');
+    if (ev.method === 'handshake') {
+      const banner = ev.body || ex.client_banner || 'unknown client';
+      td.appendChild(el('div', 'SSH connect: ' + banner));
+      const sub = [];
+      if (ex.hassh) sub.push('HASSH ' + ex.hassh);
+      sub.push('no login in this row');
+      td.appendChild(el('div', sub.join(' · '), 'muted small'));
+      return td;
+    }
+    if (isSSHAuthMethod(ev.method)) {
+      const a = sshAuthLabel(ev);
+      td.appendChild(el('div', 'user: ' + a.user));
+      td.appendChild(el('div', a.method + (a.creds ? ' · ' + a.creds : ''), 'muted small'));
+      return td;
+    }
+    if (ev.method === 'upload') {
+      td.appendChild(el('div', ev.path || '—'));
+      const sub = [];
+      if (ex.size) sub.push(ex.size + ' bytes');
+      if (ex.sha256) sub.push('sha256 ' + String(ex.sha256).slice(0, 16) + '…');
+      if (sub.length) td.appendChild(el('div', sub.join(' · '), 'muted small'));
+      return td;
+    }
+  }
   return el('td', ev.path || '—', 'path');
+}
+
+function isSSHAuthMethod(m) {
+  return m === 'password' || m === 'publickey' || m === 'keyboard-interactive';
+}
+
+function sshAuthLabel(ev) {
+  const ex = ev.extra || {};
+  const method = ev.method === 'publickey' ? 'public key' : ev.method;
+  const user = ev.path || ex.username || '—';
+  let creds = '';
+  if (ev.method === 'password') creds = ev.body ? 'password: ' + ev.body : '';
+  else if (ev.method === 'publickey') creds = 'key: ' + (ex.public_key_fingerprint || ex.public_key || '(offered)');
+  else if (ev.method === 'keyboard-interactive') creds = ev.body ? 'answers: ' + ev.body : '';
+  return { method: method, user: user, creds: creds };
+}
+
+function sshSessionSummary(events) {
+  const s = {
+    handshake: null, auth: [], commands: [], uploads: [], envs: [], pty: [], subsystem: [],
+    first: 0, last: 0, conn: '', sid: '', client: '', hassh: '',
+    persona: '', hostname: '', container: ''
+  };
+  for (const ev of events) {
+    const t = Number(ev.time || 0);
+    if (t && (!s.first || t < s.first)) s.first = t;
+    if (t > s.last) s.last = t;
+    if (ev.conn_id) s.conn = ev.conn_id;
+    const ex = ev.extra || {};
+    if (ex.session_id) s.sid = ex.session_id;
+    if (ex.persona) s.persona = ex.persona;
+    if (ex.hostname) s.hostname = ex.hostname;
+    if (ex.container) s.container = ex.container;
+    if (ex.client_version && !s.client) s.client = ex.client_version;
+    if (ev.method === 'handshake') {
+      s.handshake = ev;
+      if (ev.body) s.client = ev.body;
+      if (ex.hassh) s.hassh = ex.hassh;
+    } else if (isSSHAuthMethod(ev.method)) s.auth.push(ev);
+    else if (ev.method === 'command') s.commands.push(ev);
+    else if (ev.method === 'upload') s.uploads.push(ev);
+    else if (ev.method === 'env') s.envs.push(ev);
+    else if (ev.method === 'pty') s.pty.push(ev);
+    else if (ev.method === 'subsystem') s.subsystem.push(ev);
+  }
+  s.commands.sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+  s.auth.sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+  return s;
+}
+
+function sshGroupKey(ev) {
+  if ((ev.service || '') !== 'ssh' || ev.count) return null;
+  if (ev.conn_id) return 'conn:' + ev.conn_id;
+  const sid = ev.extra && ev.extra.session_id;
+  if (sid) return 'sid:' + sid;
+  return null;
+}
+
+function groupDisplayItems(events) {
+  if (!state.groupSSH || state.aggregate) return events.map(ev => ({ kind: 'event', ev: ev }));
+  const groups = new Map();
+  const out = [];
+  for (const ev of events) {
+    const key = sshGroupKey(ev);
+    if (!key) {
+      out.push({ kind: 'event', ev: ev });
+      continue;
+    }
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        kind: 'ssh-session', key: key, events: [], conn: ev.conn_id || '', sid: '',
+        ip: ev.remote_ip || '', country: ev.country || '', asn: ev.asn || '', as_org: ev.as_org || '',
+        first: Number(ev.time || 0), last: Number(ev.time || 0), cachedEvents: null, loading: null
+      };
+      groups.set(key, g);
+      out.push(g);
+    }
+    g.events.push(ev);
+    const t = Number(ev.time || 0);
+    if (t && (!g.first || t < g.first)) g.first = t;
+    if (t > g.last) g.last = t;
+    if (ev.conn_id) g.conn = ev.conn_id;
+    const sid = ev.extra && ev.extra.session_id;
+    if (sid) g.sid = sid;
+    if (!g.ip && ev.remote_ip) g.ip = ev.remote_ip;
+    if (!g.country && ev.country) {
+      g.country = ev.country;
+      g.asn = ev.asn || '';
+      g.as_org = ev.as_org || '';
+    }
+  }
+  out.sort((a, b) => {
+    const ta = a.kind === 'ssh-session' ? a.last : Number(a.ev.time || 0);
+    const tb = b.kind === 'ssh-session' ? b.last : Number(b.ev.time || 0);
+    return tb - ta;
+  });
+  return out;
+}
+
+function fetchSessionEvents(g) {
+  if (g.cachedEvents) return Promise.resolve(g.cachedEvents);
+  if (g.loading) return g.loading;
+  if (!g.sid && !g.conn) {
+    g.cachedEvents = g.events.slice().sort((a, b) => Number(a.time || 0) - Number(b.time || 0));
+    return Promise.resolve(g.cachedEvents);
+  }
+  const params = new URLSearchParams();
+  params.set('service', 'ssh');
+  if (g.sid) params.set('sid', g.sid);
+  if (g.conn) params.set('conn', g.conn);
+  g.loading = fetch('/api/session?' + params.toString(), { credentials: 'same-origin', cache: 'no-store' })
+    .then(res => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    })
+    .then(data => {
+      const evs = Array.isArray(data.events) ? data.events : [];
+      g.cachedEvents = evs;
+      g.loading = null;
+      return evs;
+    })
+    .catch(err => {
+      g.loading = null;
+      throw err;
+    });
+  return g.loading;
+}
+
+function artifactsBlock(artifacts) {
+  const wrap = el('div');
+  (artifacts || []).forEach(a => {
+    const type = (a && (a.type || a.Type)) || 'artifact';
+    const value = (a && (a.value || a.Value)) || '';
+    const context = (a && (a.context || a.Context)) || '';
+    const row = el('div', null, 'artifact-row');
+    row.appendChild(el('span', type, 'tag'));
+    row.appendChild(el('span', value, 'artifact-value'));
+    if (context) row.appendChild(el('div', context, 'muted small'));
+    wrap.appendChild(row);
+  });
+  return wrap;
+}
+
+function sessionMetaGrid(g, events) {
+  const s = sshSessionSummary(events);
+  const grid = el('div', null, 'meta-grid');
+  const authText = s.auth.length ? s.auth.map(ev => {
+    const a = sshAuthLabel(ev);
+    return a.method + ' login · ' + a.user + ' · accepted';
+  }).join('; ') : 'no login attempt recorded';
+  const items = [
+    ['Remote IP', g.ip || '—'],
+    ['Login', authText],
+    ['Client', s.client || '—'],
+    ['Persona / host', [s.persona, s.hostname].filter(Boolean).join(' · ') || '—'],
+    ['Commands', String(s.commands.length) + (s.uploads.length ? ' · uploads: ' + s.uploads.length : '')],
+    ['First seen', s.first ? fmtLocal(s.first) : '—', s.first ? 'UTC ' + fmtUTC(s.first) : ''],
+    ['Last seen', s.last ? fmtLocal(s.last) : '—', s.last ? 'UTC ' + fmtUTC(s.last) : ''],
+    ['Session ID', g.sid || '—'],
+    ['Conn ID', g.conn || '—'],
+    ['HASSH', s.hassh || '—']
+  ];
+  items.forEach(([label, value, title]) => {
+    const item = el('div', null, 'meta-item');
+    item.appendChild(el('div', label, 'meta-label'));
+    const val = el('div', value, 'meta-value');
+    if (title) val.appendChild(el('div', title, 'muted small'));
+    item.appendChild(val);
+    grid.appendChild(item);
+  });
+  return grid;
+}
+
+function timelineBlock(ev) {
+  const box = el('div', null, 'tl-event');
+  const head = el('div', null, 'tl-head');
+  head.appendChild(el('span', fmtLocal(ev.time), 'tl-time'));
+  const ex = ev.extra || {};
+  const body = el('div', null, 'tl-body');
+  if (ev.method === 'handshake') {
+    head.appendChild(el('span', 'connect', 'tag'));
+    head.appendChild(el('span', ev.body || ex.client_banner || 'SSH client handshake', 'tl-cmd'));
+    box.appendChild(head);
+    const sub = [];
+    if (ex.hassh) sub.push('HASSH ' + ex.hassh);
+    if (ex.hassh_kex) sub.push('kex ' + String(ex.hassh_kex).split(',')[0]);
+    if (ex.hassh_enc) sub.push('enc ' + String(ex.hassh_enc).split(',')[0]);
+    if (sub.length) box.appendChild(el('div', sub.join(' · '), 'tl-sub'));
+    if (Object.keys(ex).length) {
+      const det = document.createElement('details');
+      det.appendChild(el('summary', 'Handshake details'));
+      det.appendChild(kvPre(ex));
+      box.appendChild(det);
+    }
+    return box;
+  }
+  if (isSSHAuthMethod(ev.method)) {
+    const a = sshAuthLabel(ev);
+    head.appendChild(el('span', 'login: ' + a.method, 'tag'));
+    head.appendChild(el('span', 'user: ' + a.user, 'tl-cmd'));
+    head.appendChild(el('span', 'accepted', 'tag'));
+    box.appendChild(head);
+    if (a.creds) box.appendChild(el('pre', a.creds));
+    if (ex.public_key) box.appendChild(el('pre', ex.public_key));
+    if (ev.artifacts && ev.artifacts.length) body.appendChild(artifactsBlock(ev.artifacts));
+    if (body.childNodes.length) box.appendChild(body);
+    return box;
+  }
+  if (ev.method === 'command') {
+    head.appendChild(el('span', 'command', 'tag'));
+    if (ev.duration_ms) head.appendChild(el('span', ev.duration_ms + ' ms', 'tl-sub'));
+    box.appendChild(head);
+    box.appendChild(el('pre', ev.path || ev.body || ''));
+    if (ev.response) {
+      box.appendChild(el('div', 'Response', 'detail-section-title'));
+      const resp = ev.response.length > 20000 ? ev.response.slice(0, 20000) + '\n...[truncated]' : ev.response;
+      box.appendChild(el('pre', resp));
+    }
+    return box;
+  }
+  if (ev.method === 'upload') {
+    head.appendChild(el('span', 'upload', 'tag'));
+    head.appendChild(el('span', ev.path || '—', 'tl-cmd'));
+    box.appendChild(head);
+    const sub = [];
+    if (ex.size) sub.push(ex.size + ' bytes');
+    if (ex.sha256) sub.push('sha256 ' + ex.sha256);
+    if (ex.source) sub.push('via ' + ex.source);
+    if (sub.length) box.appendChild(el('div', sub.join(' · '), 'tl-sub'));
+    if (ev.body) box.appendChild(el('pre', ev.body.length > 4000 ? ev.body.slice(0, 4000) + '\n...[truncated]' : ev.body));
+    return box;
+  }
+  if (ev.method === 'env') {
+    head.appendChild(el('span', 'env', 'tag'));
+    box.appendChild(head);
+    if (ev.body) box.appendChild(el('pre', ev.body));
+    return box;
+  }
+  if (ev.method === 'pty') {
+    head.appendChild(el('span', 'pty', 'tag'));
+    head.appendChild(el('span', [ev.path, ex.width && ex.height ? ex.width + 'x' + ex.height : ''].filter(Boolean).join(' '), 'tl-cmd'));
+    box.appendChild(head);
+    return box;
+  }
+  if (ev.method === 'subsystem') {
+    head.appendChild(el('span', 'subsystem', 'tag'));
+    head.appendChild(el('span', ev.path || '—', 'tl-cmd'));
+    box.appendChild(head);
+    return box;
+  }
+  head.appendChild(el('span', ev.method || 'event', 'tag'));
+  if (ev.path) head.appendChild(el('span', ev.path, 'tl-cmd'));
+  box.appendChild(head);
+  if (ev.body) box.appendChild(el('pre', ev.body));
+  if (ev.response) box.appendChild(el('pre', ev.response));
+  return box;
+}
+
+function buildSessionDetailRow(g, events) {
+  const tr = el('tr', null, 'detail-row');
+  const td = document.createElement('td');
+  td.colSpan = 7;
+  const box = el('div', null, 'detail-box');
+  const sorted = (events || []).slice().sort((a, b) => Number(a.time || 0) - Number(b.time || 0));
+  box.appendChild(sessionMetaGrid(g, sorted));
+  const visible = sorted.filter(ev => ev.method !== 'request' && ev.method !== 'session');
+  const s = sshSessionSummary(sorted);
+  const counts = el('div', null, 'session-counts');
+  counts.appendChild(el('span', 'commands: ' + s.commands.length, 'tag'));
+  counts.appendChild(el('span', 'uploads: ' + s.uploads.length, 'tag'));
+  if (s.handshake) counts.appendChild(el('span', 'handshake', 'tag'));
+  if (s.auth.length) counts.appendChild(el('span', 'login: ' + s.auth.map(ev => ev.method).join(', '), 'tag'));
+  if (s.envs.length) counts.appendChild(el('span', 'env: ' + s.envs.length, 'tag'));
+  box.appendChild(counts);
+  const tl = el('div', null, 'session-timeline');
+  if (!visible.length) tl.appendChild(el('div', 'No detailed events', 'muted'));
+  visible.forEach(ev => tl.appendChild(timelineBlock(ev)));
+  detailSection(box, 'Session timeline (' + visible.length + ')', tl);
+  td.appendChild(box);
+  tr.appendChild(td);
+  return tr;
+}
+
+function appendSessionRow(g) {
+  const sum = sshSessionSummary(g.events);
+  const hasActivity = sum.auth.length > 0 || sum.commands.length > 0;
+  const tr = el('tr', null, 'event-row');
+  const timeTd = timeCell({ time: g.last });
+  timeTd.title = 'First: ' + fmtUTC(g.first) + ' · Last: ' + fmtUTC(g.last);
+  tr.appendChild(timeTd);
+
+  const svcTd = serviceCell({ service: 'ssh' });
+  svcTd.appendChild(el('div', hasActivity ? 'session' : 'connect', 'muted small'));
+  tr.appendChild(svcTd);
+  tr.appendChild(ipCell({ remote_ip: g.ip, country: g.country, asn: g.asn, as_org: g.as_org }));
+
+  const methodTd = el('td', null, 'mono');
+  methodTd.appendChild(el('div', 'ssh / session'));
+  let authSub = 'no login attempt';
+  if (sum.auth.length) {
+    const a = sshAuthLabel(sum.auth[0]);
+    authSub = a.method + ' login · ' + a.user + ' · accepted';
+    if (sum.auth.length > 1) authSub += ' (+' + (sum.auth.length - 1) + ')';
+  } else if (sum.handshake) {
+    authSub = 'handshake only · no login attempt';
+  }
+  methodTd.appendChild(el('div', authSub, 'muted small'));
+  if (sum.client) methodTd.appendChild(el('div', sum.client, 'muted small'));
+  tr.appendChild(methodTd);
+
+  const pathTd = el('td', null, 'path');
+  const counts = [];
+  if (sum.commands.length) counts.push(sum.commands.length + (sum.commands.length === 1 ? ' command' : ' commands'));
+  if (sum.uploads.length) counts.push(sum.uploads.length + (sum.uploads.length === 1 ? ' upload' : ' uploads'));
+  pathTd.appendChild(el('div', counts.length ? counts.join(' · ') : 'no commands'));
+  if (sum.commands.length) {
+    const firstCmd = sum.commands[sum.commands.length - 1];
+    const cmd = firstCmd.path || firstCmd.body || '';
+    pathTd.appendChild(el('div', cmd.length > 160 ? cmd.slice(0, 160) + '…' : cmd, 'muted small'));
+  }
+  tr.appendChild(pathTd);
+
+  const stTd = el('td');
+  if (hasActivity) {
+    stTd.appendChild(el('span', '200', 'tag'));
+    if (sum.auth.length) stTd.appendChild(el('div', 'login accepted', 'muted small'));
+  } else {
+    stTd.appendChild(el('span', 'probe', 'tag'));
+  }
+  tr.appendChild(stTd);
+
+  const dtTd = el('td');
+  const btnLabel = hasActivity ? 'Session' : 'Connect';
+  const btn = el('button', btnLabel, 'secondary small-btn');
+  btn.type = 'button';
+  dtTd.appendChild(btn);
+  tr.appendChild(dtTd);
+
+  let expanded = false;
+  let detailRow = null;
+  const toggle = e => {
+    if (e) e.stopPropagation();
+    expanded = !expanded;
+    if (!expanded) {
+      if (detailRow && detailRow.parentNode) detailRow.parentNode.removeChild(detailRow);
+      btn.textContent = btnLabel;
+      return;
+    }
+    btn.textContent = 'Hide';
+    if (!detailRow) {
+      detailRow = el('tr', null, 'detail-row');
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.appendChild(el('div', 'Loading session…', 'muted'));
+      detailRow.appendChild(td);
+    }
+    if (tr.parentNode) tr.parentNode.insertBefore(detailRow, tr.nextSibling);
+    if (g.cachedEvents) {
+      const fresh = buildSessionDetailRow(g, g.cachedEvents);
+      detailRow.replaceWith(fresh);
+      detailRow = fresh;
+      return;
+    }
+    fetchSessionEvents(g).then(evs => {
+      if (!expanded) return;
+      const fresh = buildSessionDetailRow(g, evs);
+      detailRow.replaceWith(fresh);
+      detailRow = fresh;
+    }).catch(err => {
+      if (!expanded) return;
+      const td = detailRow.firstChild;
+      td.textContent = '';
+      td.appendChild(el('div', 'Error: ' + (err && err.message ? err.message : String(err)), 'muted'));
+    });
+  };
+  btn.addEventListener('click', toggle);
+  tr.addEventListener('click', toggle);
+  $('rows').appendChild(tr);
+}
+
+function renderTable() {
+  $('rows').textContent = '';
+  state.renderedSessions = 0;
+  if (!state.events.length) {
+    appendEmptyRow();
+    return;
+  }
+  const items = groupDisplayItems(state.events);
+  items.forEach(item => {
+    if (item.kind === 'ssh-session') {
+      appendSessionRow(item);
+      state.renderedSessions++;
+    } else {
+      appendEventRow(item.ev);
+    }
+  });
+}
+
+function setShownStatus() {
+  let extra = '';
+  if (state.groupSSH && !state.aggregate && state.renderedSessions) {
+    extra = ' · ' + state.renderedSessions + ' SSH session' + (state.renderedSessions === 1 ? '' : 's');
+  }
+  setStatus('Showing ' + state.events.length + ' events' + extra + (state.hasMore ? ' (more available)' : '') + ' · updated ' + new Date().toLocaleTimeString());
 }
 
 function statusCell(ev) {
@@ -500,9 +948,8 @@ function appendEmptyRow() {
 
 function renderEventsReplace(events) {
   state.events = events;
-  $('rows').textContent = '';
-  if (!events.length) appendEmptyRow();
-  else events.forEach(appendEventRow);
+  renderTable();
+  setShownStatus();
 }
 
 function updateLoadMoreButton() {
@@ -532,15 +979,13 @@ async function loadFirstPage(isLive) {
     const events = Array.isArray(data.events) ? data.events : [];
     state.events = events;
     state.hasMore = events.length >= state.limit;
-    $('rows').textContent = '';
-    if (!events.length) appendEmptyRow();
-    else events.forEach(appendEventRow);
+    renderTable();
     if (isLive) {
       window.scrollTo(0, 0);
       const wrap = document.querySelector('.table-wrap');
       if (wrap) wrap.scrollTop = 0;
     }
-    setStatus('Showing ' + state.events.length + ' events' + (state.hasMore ? ' (more available)' : '') + ' · updated ' + new Date().toLocaleTimeString());
+    setShownStatus();
   } catch (err) {
     if (seq === state.querySeq) setStatus('Error: ' + (err && err.message ? err.message : String(err)));
   } finally {
@@ -562,12 +1007,10 @@ async function loadMore() {
     const data = await res.json();
     if (seq !== state.querySeq) return;
     const events = Array.isArray(data.events) ? data.events : [];
-    events.forEach(ev => {
-      state.events.push(ev);
-      appendEventRow(ev);
-    });
+    events.forEach(ev => state.events.push(ev));
     state.hasMore = events.length >= state.limit;
-    setStatus('Showing ' + state.events.length + ' events' + (state.hasMore ? ' (more available)' : '') + ' · updated ' + new Date().toLocaleTimeString());
+    renderTable();
+    setShownStatus();
   } catch (err) {
     if (seq === state.querySeq) setStatus('Error: ' + (err && err.message ? err.message : String(err)));
   } finally {
@@ -693,6 +1136,7 @@ function applyFilters() {
   state.baseParams = buildFilterParams();
   state.limit = parseInt($('f-limit').value, 10) || 500;
   state.aggregate = $('f-aggregate').checked;
+  state.groupSSH = $('f-group-ssh').checked;
   state.events = [];
   state.hasMore = false;
   $('rows').textContent = '';
@@ -708,6 +1152,7 @@ function resetFilters() {
   $('f-service').value = 'all';
   $('f-limit').value = '500';
   $('f-aggregate').checked = false;
+  $('f-group-ssh').checked = true;
   $('f-live').checked = false;
   $('live-indicator').classList.add('hidden');
   stopLiveTimer();
@@ -910,6 +1355,7 @@ async function openDossier(ip) {
 });
 $('apply').addEventListener('click', applyFilters);
 $('reset').addEventListener('click', resetFilters);
+$('f-group-ssh').addEventListener('change', applyFilters);
 $('load-more').addEventListener('click', loadMore);
 $('dossier-btn').addEventListener('click', () => {
   openDossier($('f-ip').value.trim());

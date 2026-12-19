@@ -67,6 +67,7 @@ func New(cfg Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/api/logs", s.handleLogs)
+	mux.HandleFunc("/api/session", s.handleSession)
 	mux.HandleFunc("/api/stats", s.handleStats)
 	mux.HandleFunc("/api/ip", s.handleIP)
 	mux.HandleFunc("/api/export", s.handleExport)
@@ -314,6 +315,36 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	events, err := s.cfg.Log.Query(f)
 	if err != nil {
 		http.Error(w, "failed to read logs", http.StatusInternalServerError)
+		return
+	}
+	if events == nil {
+		events = []servicelog.Event{}
+	}
+	writeJSON(w, struct {
+		Events []servicelog.Event `json:"events"`
+		Count  int                `json:"count"`
+	}{Events: events, Count: len(events)})
+}
+
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	q := r.URL.Query()
+	sid := strings.TrimSpace(q.Get("sid"))
+	conn := strings.TrimSpace(q.Get("conn"))
+	service := strings.TrimSpace(q.Get("service"))
+	if service == "" {
+		service = "ssh"
+	}
+	if sid == "" && conn == "" {
+		http.Error(w, "sid or conn is required", http.StatusBadRequest)
+		return
+	}
+	events, err := s.cfg.Log.SessionEvents(service, sid, conn)
+	if err != nil {
+		http.Error(w, "failed to read session events", http.StatusInternalServerError)
 		return
 	}
 	if events == nil {
