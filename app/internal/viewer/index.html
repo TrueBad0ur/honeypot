@@ -40,6 +40,15 @@
   .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; padding-bottom:12px; }
   .chart { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; min-width:0; }
   .chart-body { max-height:260px; overflow:auto; }
+  .chart.map-chart { grid-column:span 2; }
+  .chart-body.map-body { max-height:none; overflow:visible; }
+  .world-map { width:100%; height:auto; max-height:300px; display:block; }
+  .world-map .country { fill:var(--panel2); stroke:var(--border); stroke-width:.6; vector-effect:non-scaling-stroke; }
+  .world-map .country:hover { stroke:var(--accent); stroke-width:1.4; }
+  .map-meta { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-top:6px; font-size:11px; color:var(--muted); }
+  .map-scale { display:flex; align-items:center; gap:6px; }
+  .map-swatch { width:90px; height:8px; border-radius:999px; border:1px solid var(--border); background:linear-gradient(90deg,#1f6feb,#f0b429,#f85149); }
+  @media (max-width:720px) { .chart.map-chart { grid-column:auto; } }
   .bar-row { display:grid; grid-template-columns:minmax(70px, 34%) 1fr auto; gap:8px; align-items:center; padding:2px 0; font-size:12px; }
   .bar-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .bar-label .link-btn { background:none; border:none; color:var(--accent); padding:0; border-radius:0; text-align:left; font:inherit; cursor:pointer; }
@@ -181,6 +190,7 @@
   </div>
   <div class="charts">
     <div class="chart"><h3>By service</h3><div class="chart-body" id="chart-service"></div></div>
+    <div class="chart map-chart"><h3>Requests by country</h3><div class="chart-body map-body" id="chart-map"></div></div>
     <div class="chart"><h3>By country</h3><div class="chart-body" id="chart-country"></div></div>
     <div class="chart"><h3>By day</h3><div class="chart-body" id="chart-day"></div></div>
     <div class="chart"><h3>Artifact types</h3><div class="chart-body" id="chart-artifact"></div></div>
@@ -219,6 +229,7 @@
   </div>
 </div>
 
+<script src="/worldmap.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -1081,12 +1092,78 @@ function renderBars(container, entries, opts) {
   });
 }
 
+function mapHeatColor(value, max) {
+  const t = max > 0 ? Math.log1p(value) / Math.log1p(max) : 0;
+  const stops = [[31, 111, 235], [240, 180, 41], [248, 81, 73]];
+  const pos = Math.min(0.9999, Math.max(0, t)) * 2;
+  const idx = Math.floor(pos);
+  const frac = pos - idx;
+  const a = stops[idx];
+  const b = stops[Math.min(idx + 1, stops.length - 1)];
+  const rgb = a.map((v, i) => Math.round(v + (b[i] - v) * frac));
+  return 'rgb(' + rgb.join(',') + ')';
+}
+
+function renderCountryMap(container, byCountry) {
+  container.textContent = '';
+  const map = window.WORLD_MAP || {};
+  const counts = {};
+  Object.entries(byCountry || {}).forEach(([code, value]) => {
+    const key = String(code || '').trim().toUpperCase();
+    const n = Number(value) || 0;
+    if (key && n > 0) counts[key] = (counts[key] || 0) + n;
+  });
+  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const max = entries.length ? entries[0][1] : 0;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 1000 500');
+  svg.setAttribute('class', 'world-map');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'World map heatmap of requests by country');
+  Object.entries(map).forEach(([code, info]) => {
+    const path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('d', info.d || '');
+    path.setAttribute('class', 'country');
+    path.setAttribute('fill-rule', 'evenodd');
+    path.dataset.country = code;
+    const count = counts[code] || 0;
+    if (count > 0) {
+      path.style.fill = mapHeatColor(count, max);
+      path.style.cursor = 'pointer';
+      path.addEventListener('click', () => {
+        $('f-country').value = code;
+        applyFilters();
+      });
+    }
+    const title = document.createElementNS(svgNS, 'title');
+    title.textContent = (info.n || code) + ' — ' + count + (count === 1 ? ' request' : ' requests');
+    path.appendChild(title);
+    svg.appendChild(path);
+  });
+  container.appendChild(svg);
+
+  const meta = el('div', null, 'map-meta');
+  const scale = el('div', null, 'map-scale');
+  scale.appendChild(el('span', null, '0'));
+  scale.appendChild(el('span', null, 'map-swatch'));
+  scale.appendChild(el('span', null, String(max)));
+  meta.appendChild(scale);
+  const topText = entries.slice(0, 5).map(([code, count]) => {
+    const name = (map[code] && map[code].n) || code;
+    return name + ' ' + count;
+  }).join(' · ');
+  meta.appendChild(el('div', topText || 'No geolocated requests for current filter', topText ? '' : 'muted'));
+  container.appendChild(meta);
+}
+
 function renderStats(data) {
   $('stat-total').textContent = data.total !== undefined ? data.total : 0;
   $('stat-services').textContent = Object.keys(data.by_service || {}).length;
   $('stat-countries').textContent = Object.keys(data.by_country || {}).length;
   $('stat-artifacts').textContent = Object.keys(data.artifact_types || {}).length;
   renderBars($('chart-service'), mapEntries(data.by_service));
+  renderCountryMap($('chart-map'), data.by_country);
   renderBars($('chart-country'), mapEntries(data.by_country));
   renderBars($('chart-day'), mapEntries(data.by_day).sort((a, b) => a.label.localeCompare(b.label)), { presorted: true });
   renderBars($('chart-artifact'), mapEntries(data.artifact_types));
@@ -1114,7 +1191,7 @@ async function loadSystem() {
 
 function renderStatsError(message) {
   ['stat-total', 'stat-services', 'stat-countries', 'stat-artifacts'].forEach(id => { $(id).textContent = '—'; });
-  ['chart-service', 'chart-country', 'chart-day', 'chart-artifact', 'chart-ips'].forEach(id => {
+  ['chart-service', 'chart-map', 'chart-country', 'chart-day', 'chart-artifact', 'chart-ips'].forEach(id => {
     const box = $(id);
     box.textContent = '';
     box.appendChild(el('div', 'Error: ' + message, 'muted'));

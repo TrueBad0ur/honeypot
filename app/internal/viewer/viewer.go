@@ -25,6 +25,9 @@ import (
 //go:embed index.html
 var indexHTML []byte
 
+//go:embed worldmap.js
+var worldMapJS []byte
+
 type Config struct {
 	Host     string
 	Port     uint
@@ -66,6 +69,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, cert: cert, authSeen: map[string]time.Time{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/worldmap.js", s.handleWorldMap)
 	mux.HandleFunc("/api/logs", s.handleLogs)
 	mux.HandleFunc("/api/session", s.handleSession)
 	mux.HandleFunc("/api/stats", s.handleStats)
@@ -188,6 +192,17 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	_, _ = w.Write(indexHTML)
+}
+
+func (s *Server) handleWorldMap(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(worldMapJS)
 }
 
 func parseTimeParam(v string, dateOnlyEnd bool) (int64, error) {

@@ -88,6 +88,13 @@ func TestViewerAuthAndLogs(t *testing.T) {
 	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("index security headers = %v", rec.Header())
 	}
+	mapRec := get("/worldmap.js")
+	if mapRec.Code != 200 || !strings.Contains(mapRec.Header().Get("Content-Type"), "javascript") || !strings.Contains(mapRec.Body.String(), `"US"`) {
+		t.Fatalf("world map script = %d %q %s", mapRec.Code, mapRec.Header().Get("Content-Type"), mapRec.Body.String()[:80])
+	}
+	if !strings.Contains(rec.Body.String(), `src="/worldmap.js"`) || !strings.Contains(rec.Body.String(), `id="chart-map"`) {
+		t.Fatalf("index missing world map wiring")
+	}
 
 	rec = get("/api/logs?service=docker")
 	if rec.Code != 200 {
