@@ -154,6 +154,8 @@ func ComfyUIHandler(log *servicelog.Log) http.Handler {
 		switch {
 		case r.Method == http.MethodGet && (p == "/" || p == ""):
 			respond(w, r, l, body, 200, "text/html; charset=utf-8", comfyPage, nil)
+		case r.Method == http.MethodGet && p == "/favicon.ico":
+			respond(w, r, l, body, 204, "image/x-icon", "", nil)
 		case r.Method == http.MethodGet && p == "/system_stats":
 			respond(w, r, l, body, 200, jsonContentType(r), comfySystemStatsJSON, nil)
 		case r.Method == http.MethodGet && p == "/queue":

@@ -96,8 +96,21 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 				"Set-Cookie": "_xsrf=2|simulated|0; Path=/",
 			}
 			respondExtra(w, r, l, body, 302, "text/html; charset=utf-8", `<html><head><title>Jupyter</title></head><body>Redirecting to /tree</body></html>`, headers, extra)
-		case r.Method == http.MethodGet && p == "/api":
+		case r.Method == http.MethodGet && (p == "/api" || p == "/api/"):
 			respondExtra(w, r, l, body, 200, jsonContentType(r), jupyterAPIVersionJSON, nil, extra)
+		case r.Method == http.MethodGet && p == "/api/status":
+			now := time.Now().UTC().Format(time.RFC3339)
+			resp := fmt.Sprintf(`{"started":%q,"last_activity":%q,"kernels":0,"connections":0}`, now, now)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodGet && p == "/api/terminals":
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `[]`, nil, extra)
+		case r.Method == http.MethodPost && p == "/api/terminals":
+			now := time.Now().UTC().Format(time.RFC3339)
+			respondExtra(w, r, l, body, 201, jsonContentType(r), fmt.Sprintf(`{"name":"1","last_activity":%q,"message":""}`, now), nil, extra)
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/api/terminals/"):
+			respondExtra(w, r, l, body, 204, "", "", nil, extra)
+		case r.Method == http.MethodGet && p == "/favicon.ico":
+			respondExtra(w, r, l, body, 204, "image/x-icon", "", nil, extra)
 		case r.Method == http.MethodGet && p == "/api/kernelspecs":
 			respondExtra(w, r, l, body, 200, jsonContentType(r), jupyterKernelSpecsJSON, nil, extra)
 		case r.Method == http.MethodGet && p == "/api/kernels":

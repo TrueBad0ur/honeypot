@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/base64"
 	"fmt"
+	"net"
 	"net/url"
 	pathpkg "path"
 	"regexp"
@@ -15,6 +16,7 @@ func splitPipes(s string) []string {
 	var result []string
 	var current strings.Builder
 	inSingle, inDouble := false, false
+	parenDepth := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch c {
@@ -34,8 +36,18 @@ func splitPipes(s string) []string {
 				i++
 				current.WriteByte(s[i])
 			}
-		case '|':
+		case '(':
 			if !inSingle && !inDouble {
+				parenDepth++
+			}
+			current.WriteByte(c)
+		case ')':
+			if !inSingle && !inDouble && parenDepth > 0 {
+				parenDepth--
+			}
+			current.WriteByte(c)
+		case '|':
+			if !inSingle && !inDouble && parenDepth == 0 {
 				if i+1 < len(s) && s[i+1] == '|' {
 					i++
 				}
@@ -379,7 +391,7 @@ func (s *Session) emulatePipeline(seg string, depth int) string {
 			}
 			return ""
 		}
-		out := s.emulateSingle(clean, depth)
+		out := s.emulateCommandPart(clean, depth)
 		if outPath != "" {
 			s.WriteFile(outPath, out, appendOut)
 			return ""
@@ -400,7 +412,10 @@ func (s *Session) emulatePipeline(seg string, depth int) string {
 		}
 		if i == 0 {
 			if clean != "" {
-				out = s.emulateSingle(clean, depth)
+				out = s.emulateCommandPart(clean, depth)
+				if isStderrOnlyOutput(out) {
+					out = ""
+				}
 			}
 			continue
 		}
@@ -419,7 +434,61 @@ func (s *Session) emulatePipeline(seg string, depth int) string {
 	return out
 }
 
+func stripSubshell(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < 2 || s[0] != '(' {
+		return "", false
+	}
+	depth := 0
+	inSingle, inDouble := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '\\':
+			i++
+		case '(':
+			if !inSingle && !inDouble {
+				depth++
+			}
+		case ')':
+			if !inSingle && !inDouble {
+				depth--
+				if depth == 0 {
+					if strings.TrimSpace(s[i+1:]) == "" {
+						return strings.TrimSpace(s[1:i]), true
+					}
+					return "", false
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func (s *Session) emulateCommandPart(part string, depth int) string {
+	if inner, ok := stripSubshell(part); ok {
+		return s.emulateDepth(inner, depth+1)
+	}
+	return s.emulateSingle(part, depth)
+}
+
+func isStderrOnlyOutput(out string) bool {
+	trimmed := strings.TrimSpace(out)
+	return strings.HasPrefix(trimmed, "bash: ") && strings.HasSuffix(trimmed, ": command not found") && !strings.Contains(trimmed, "\n")
+}
+
 func (s *Session) applyPipeline(input, part string, depth int) string {
+	if inner, ok := stripSubshell(part); ok {
+		return s.emulateDepth(inner, depth+1)
+	}
 	args := splitArgs(part)
 	if len(args) == 0 {
 		return input
@@ -597,8 +666,14 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		srcAbs := s.ResolvePath(src)
 		srcData, ok := s.Files[srcAbs]
 		if !ok {
+			srcData, ok = catFile(srcAbs, s)
+		}
+		if !ok {
 			s.LastExit = 1
 			return ""
+		}
+		if len(srcData) > maxVirtualFile {
+			srcData = srcData[:maxVirtualFile]
 		}
 		dstAbs := s.ResolvePath(dst)
 		if s.Dirs[dstAbs] || strings.HasSuffix(dst, "/") {
@@ -883,8 +958,6 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	case "crontab":
 		if hasFlag(restArgs, "l") {
 			out.WriteString(fmt.Sprintf("no crontab for %s\n", username))
-		} else if hasFlag(restArgs, "e") || hasFlag(restArgs, "r") {
-			out.WriteString(fmt.Sprintf("%s: crontab edit/removal is disabled\n", username))
 		}
 	case "systemd-detect-virt":
 		out.WriteString(p.Virt + "\n")
@@ -944,6 +1017,9 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		files := nonFlagArgs(restArgs)
 		if len(files) > 0 {
 			if content, ok := s.ReadFile(files[0]); ok {
+				if isBinaryData(content) {
+					return ""
+				}
 				return s.emulateDepth(content, depth+1)
 			}
 		}
@@ -952,6 +1028,9 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		files := nonFlagArgs(restArgs)
 		if len(files) > 0 {
 			if content, ok := s.ReadFile(files[0]); ok {
+				if isBinaryData(content) {
+					return ""
+				}
 				return s.emulateDepth(content, depth+1)
 			}
 		}
@@ -965,6 +1044,9 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	default:
 		if strings.HasPrefix(rawCmd, "./") || strings.HasPrefix(rawCmd, "/") || strings.HasSuffix(rawCmd, ".sh") || strings.HasSuffix(rawCmd, ".bin") {
 			if content, ok := s.ReadFile(rawCmd); ok {
+				if isBinaryData(content) {
+					return ""
+				}
 				return s.emulateDepth(content, depth+1)
 			}
 			return ""
@@ -1503,6 +1585,40 @@ func nvidiaOutput(rest string, p Persona) string {
 	return "==============NVSMI LOG==============\nTimestamp                           Sat Dec 19 01:00:00 2026\nDriver Version: 535.129.03       CUDA Version: 12.2\nAttached GPUs                       : 1\nGPU 00000000:01:00.0\n    Product Name                    : " + p.GPUModel + "\n    Product Brand                   : GeForce\n    Display Mode                    : Disabled\n    Temperature                     : 42 C\n    Power Draw                      : 34.20 W\n    Memory Usage                    : 512MiB / 8192MiB\n    Utilization                     : GPU 0 %, Memory 2 %\n"
 }
 
+func isBinaryData(data string) bool {
+	if data == "" {
+		return false
+	}
+	if strings.HasPrefix(data, "\x7fELF") || strings.HasPrefix(data, "MZ") {
+		return true
+	}
+	n := len(data)
+	if n > 512 {
+		n = 512
+	}
+	ctrl := 0
+	for i := 0; i < n; i++ {
+		c := data[i]
+		if c == 0 {
+			return true
+		}
+		if c < 0x09 || (c > 0x0d && c < 0x20 && c != 0x1b) {
+			ctrl++
+		}
+	}
+	return ctrl*10 > n
+}
+
+func urlBaseName(u string) string {
+	parsed, err := url.Parse(u)
+	if err == nil {
+		if base := pathpkg.Base(strings.Trim(parsed.Path, "/")); base != "" && base != "." && base != "/" {
+			return base
+		}
+	}
+	return "index.html"
+}
+
 func fakePayload(u, seg string) string {
 	if strings.HasSuffix(u, ".sh") || strings.Contains(seg, "| sh") || strings.Contains(seg, "| bash") || strings.Contains(seg, "|sh") || strings.Contains(seg, "sh -s") {
 		return "#!/bin/sh\nexit 0\n"
@@ -1516,7 +1632,21 @@ func fakePayload(u, seg string) string {
 	if strings.HasSuffix(u, ".bin") || strings.Contains(u, "mirai") || strings.Contains(u, "xmrig") {
 		return "\x7fELF\x02\x01\x01\x00SIMULATED-PAYLOAD\n"
 	}
+	base := urlBaseName(u)
+	if base != "index.html" && !strings.Contains(base, ".") {
+		return "\x7fELF\x02\x01\x01\x00SIMULATED-PAYLOAD\n"
+	}
 	return "<html><head><title>Welcome</title></head><body>Welcome to nginx!</body></html>\n"
+}
+
+func (s *Session) fetchPayload(rawURL, suggestedName, source, seg string) (string, int64) {
+	if s.Downloader != nil {
+		if content, size, err := s.Downloader.Download(s.RemoteIP, rawURL, suggestedName, source); err == nil && size > 0 {
+			return string(content), size
+		}
+	}
+	payload := fakePayload(rawURL, seg)
+	return payload, int64(len(payload))
 }
 
 func curlOutput(seg string, args []string, s *Session) string {
@@ -1532,13 +1662,20 @@ func curlOutput(seg string, args []string, s *Session) string {
 	}
 	quiet := hasFlag(args, "s") || hasFlag(args, "S") || strings.Contains(seg, "--silent")
 	outputFile := flagValue(args, "-o", "--output")
-	payload := fakePayload(u, seg)
+	if outputFile == "" && (hasFlag(args, "O") || strings.Contains(seg, "--remote-name")) {
+		outputFile = urlBaseName(u)
+	}
+	suggested := outputFile
+	if suggested == "" || suggested == "-" {
+		suggested = urlBaseName(u)
+	}
+	payload, payloadSize := s.fetchPayload(u, suggested, "curl", seg)
 	if outputFile != "" && outputFile != "-" {
 		s.WriteFile(outputFile, payload, false)
 		if quiet {
 			return ""
 		}
-		return fmt.Sprintf("  %% Total    %% Received %% Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n100   123  100   123    0     0   1234      0 --:--:-- --:--:-- --:--:--   123\n")
+		return fmt.Sprintf("  %% Total    %% Received %% Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n100  %d  100  %d    0     0   1234      0 --:--:-- --:--:-- --:--:--  %d\n", payloadSize, payloadSize, payloadSize)
 	}
 	return payload
 }
@@ -1565,18 +1702,46 @@ func wgetOutput(seg string, args []string, s *Session) string {
 		if strings.HasPrefix(a, "--output-document=") {
 			outputTarget = strings.TrimPrefix(a, "--output-document=")
 		}
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && a != "-O" {
+			if k := strings.IndexByte(a[1:], 'O'); k >= 0 {
+				rest := a[1+k+1:]
+				if rest == "" && i+1 < len(args) {
+					outputTarget = args[i+1]
+					i++
+				} else if rest != "" {
+					outputTarget = rest
+				}
+			}
+		}
 	}
 	parseURL, err := url.Parse(u)
 	host := "example.com"
+	port := ""
+	scheme := "http"
 	pathBase := "index.html"
 	if err == nil && parseURL.Host != "" {
 		host = parseURL.Hostname()
+		port = parseURL.Port()
+		if parseURL.Scheme != "" {
+			scheme = parseURL.Scheme
+		}
 		if p := strings.Trim(parseURL.Path, "/"); p != "" {
 			parts := strings.Split(p, "/")
 			pathBase = parts[len(parts)-1]
 		}
 	}
-	payload := fakePayload(u, seg)
+	if port == "" {
+		if scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	suggested := outputTarget
+	if suggested == "" || suggested == "-" {
+		suggested = pathBase
+	}
+	payload, payloadSize := s.fetchPayload(u, suggested, "wget", seg)
 	if outputTarget == "-" {
 		return payload
 	}
@@ -1588,7 +1753,21 @@ func wgetOutput(seg string, args []string, s *Session) string {
 		return ""
 	}
 	if outputTarget != "" {
-		return fmt.Sprintf("--2026-01-15 12:34:56--  %s\nResolving %s... 93.184.216.34\nConnecting to %s|93.184.216.34|:80... connected.\nHTTP request sent, awaiting response... 200 OK\nLength: 1234 (1.2K) [application/octet-stream]\nSaving to: '%s'\n%s           100%%[===================>]   1.21K  --.-KB/s    in 0s\n2026-01-15 12:34:56 (12.3 MB/s) - '%s' saved [1234/1234]\n", u, host, host, outputTarget, pathBase, outputTarget)
+		var b strings.Builder
+		fmt.Fprintf(&b, "--2026-12-19 12:34:56--  %s\n", u)
+		resolved := "93.184.216.34"
+		if net.ParseIP(host) != nil {
+			resolved = host
+		} else {
+			fmt.Fprintf(&b, "Resolving %s... %s\n", host, resolved)
+		}
+		if resolved == host && port == "80" && scheme == "http" {
+			fmt.Fprintf(&b, "Connecting to %s... connected.\n", host)
+		} else {
+			fmt.Fprintf(&b, "Connecting to %s|%s|:%s... connected.\n", host, resolved, port)
+		}
+		fmt.Fprintf(&b, "HTTP request sent, awaiting response... 200 OK\nLength: %d [application/octet-stream]\nSaving to: '%s'\n\n%s 100%%[===================>] %d  --.-KB/s    in 0s\n\n2026-12-19 12:34:56 (12.3 MB/s) - '%s' saved [%d/%d]\n", payloadSize, outputTarget, pathBase, payloadSize, outputTarget, payloadSize, payloadSize)
+		return b.String()
 	}
 	return ""
 }
@@ -2236,9 +2415,46 @@ func applyHeadTail(input string, args []string, head bool) string {
 	return strings.Join(lines[len(lines)-n:], "\n") + "\n"
 }
 
+type cutRange struct {
+	from int
+	to   int
+}
+
+func parseCutRanges(spec string) []cutRange {
+	var ranges []cutRange
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if idx := strings.IndexByte(part, '-'); idx >= 0 {
+			from, _ := strconv.Atoi(part[:idx])
+			if from < 1 {
+				continue
+			}
+			to := 0
+			if rest := strings.TrimSpace(part[idx+1:]); rest != "" {
+				to, _ = strconv.Atoi(rest)
+				if to < 1 {
+					continue
+				}
+			}
+			ranges = append(ranges, cutRange{from: from, to: to})
+			continue
+		}
+		if n, err := strconv.Atoi(part); err == nil && n > 0 {
+			ranges = append(ranges, cutRange{from: n, to: n})
+		}
+	}
+	if len(ranges) == 0 {
+		ranges = append(ranges, cutRange{from: 1, to: 1})
+	}
+	return ranges
+}
+
 func applyCut(input string, args []string) string {
 	delim := "\t"
-	field := 1
+	fieldSpec := "1"
 	for i := 1; i < len(args); i++ {
 		a := args[i]
 		if a == "-d" && i+1 < len(args) {
@@ -2247,42 +2463,78 @@ func applyCut(input string, args []string) string {
 		} else if strings.HasPrefix(a, "-d") && len(a) > 2 {
 			delim = a[2:]
 		} else if a == "-f" && i+1 < len(args) {
-			if v, err := strconv.Atoi(args[i+1]); err == nil {
-				field = v
-			}
+			fieldSpec = args[i+1]
 			i++
 		} else if strings.HasPrefix(a, "-f") && len(a) > 2 {
-			if v, err := strconv.Atoi(a[2:]); err == nil {
-				field = v
-			}
+			fieldSpec = a[2:]
 		}
 	}
+	ranges := parseCutRanges(fieldSpec)
 	var out []string
 	for _, ln := range strings.Split(strings.TrimSuffix(input, "\n"), "\n") {
 		parts := strings.Split(ln, delim)
-		if field >= 1 && field <= len(parts) {
-			out = append(out, parts[field-1])
-		} else {
-			out = append(out, "")
+		var selected []string
+		for _, rg := range ranges {
+			to := rg.to
+			if to == 0 || to > len(parts) {
+				to = len(parts)
+			}
+			for idx := rg.from; idx <= to; idx++ {
+				if idx >= 1 {
+					selected = append(selected, parts[idx-1])
+				}
+			}
 		}
+		out = append(out, strings.Join(selected, delim))
 	}
 	return strings.Join(out, "\n") + "\n"
+}
+
+func decodeTrSet(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			switch s[i] {
+			case 'n':
+				b.WriteByte('\n')
+			case 't':
+				b.WriteByte('\t')
+			case 'r':
+				b.WriteByte('\r')
+			case 'v':
+				b.WriteByte('\v')
+			case 'f':
+				b.WriteByte('\f')
+			case '\\':
+				b.WriteByte('\\')
+			default:
+				b.WriteByte(s[i])
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func applyTr(input string, args []string) string {
 	del := hasFlag(args, "d")
 	nonflags := nonFlagArgs(args[1:])
 	if len(nonflags) >= 1 && del {
+		from := []rune(expandTrRange(decodeTrSet(nonflags[0])))
 		return strings.Map(func(r rune) rune {
-			if strings.ContainsRune(nonflags[0], r) {
-				return -1
+			for _, fr := range from {
+				if fr == r {
+					return -1
+				}
 			}
 			return r
 		}, input)
 	}
 	if len(nonflags) >= 2 {
-		from := []rune(expandTrRange(nonflags[0]))
-		to := []rune(expandTrRange(nonflags[1]))
+		from := []rune(expandTrRange(decodeTrSet(nonflags[0])))
+		to := []rune(expandTrRange(decodeTrSet(nonflags[1])))
 		if len(to) == 0 {
 			return input
 		}

@@ -111,6 +111,99 @@ func TestMemcachedHandler(t *testing.T) {
 	}
 }
 
+func TestDockerAttachAndNewEndpoints(t *testing.T) {
+	log, dir := testLog(t)
+	srv := httptest.NewServer(DockerHandler(log))
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, _ = io.WriteString(conn, "POST /v1.26/containers/abc/attach?stderr=1&stdout=1&stream=1 HTTP/1.1\r\nHost: "+srv.Listener.Addr().String()+"\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n")
+	rd := bufio.NewReader(conn)
+	status, err := rd.ReadString('\n')
+	if err != nil || !strings.Contains(status, "101") {
+		t.Fatalf("attach status = %q err=%v", status, err)
+	}
+	var headers strings.Builder
+	for {
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			t.Fatalf("attach headers: %v", err)
+		}
+		if line == "\r\n" {
+			break
+		}
+		headers.WriteString(line)
+	}
+	if !strings.Contains(headers.String(), "application/vnd.docker.raw-stream") {
+		t.Fatalf("attach headers = %q", headers.String())
+	}
+	evs := readEvents(t, dir, "docker")
+	found := false
+	for _, ev := range evs {
+		if ev.Method == "POST" && strings.HasSuffix(ev.Path, "/attach?stderr=1&stdout=1&stream=1") && ev.Status == 101 && ev.Extra["container_id"] == "abc" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("attach not logged: %+v", evs)
+	}
+
+	log2, _ := testLog(t)
+	comfy := request(t, ComfyUIHandler(log2), "GET", "/favicon.ico", "")
+	if comfy.Code != 204 {
+		t.Fatalf("comfy favicon = %d", comfy.Code)
+	}
+	jup := JupyterHandler(log2)
+	for _, target := range []string{"/api/", "/api/status", "/api/terminals", "/favicon.ico"} {
+		rec := request(t, jup, "GET", target, "")
+		if rec.Code != 200 && rec.Code != 204 {
+			t.Fatalf("jupyter %s = %d %s", target, rec.Code, rec.Body.String())
+		}
+	}
+	rec := request(t, jup, "POST", "/api/terminals", "{}")
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"name":"1"`) {
+		t.Fatalf("jupyter terminal = %d %s", rec.Code, rec.Body.String())
+	}
+	jen := JenkinsHandler(log2)
+	if rec := request(t, jen, "GET", "/api/", ""); rec.Code != 200 {
+		t.Fatalf("jenkins api/ = %d", rec.Code)
+	}
+	if rec := request(t, jen, "GET", "/version", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "2.492.1") {
+		t.Fatalf("jenkins version = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(t, jen, "GET", "/favicon.ico", ""); rec.Code != 204 {
+		t.Fatalf("jenkins favicon = %d", rec.Code)
+	}
+
+	ll := LiteLLMHandler(log2)
+	rec = request(t, ll, "GET", "/mcp", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "litellm-proxy") {
+		t.Fatalf("mcp get = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, ll, "GET", "/sse", "")
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/event-stream") || !strings.Contains(rec.Body.String(), "event: endpoint") {
+		t.Fatalf("mcp sse = %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	rec = request(t, ll, "POST", "/mcp", `{"jsonrpc":"2.0","id":"x","method":"tools/list"}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "litellm_chat_completion") || !strings.Contains(rec.Body.String(), `"id":"x"`) {
+		t.Fatalf("mcp tools = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, ll, "POST", "/api/mcp", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"litellm_list_models"}}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Simulated LiteLLM MCP tool litellm_list_models") {
+		t.Fatalf("mcp call = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, ll, "POST", "/messages", `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if rec.Code != 202 {
+		t.Fatalf("mcp notification = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(t, ll, "GET", "/favicon.ico", ""); rec.Code != 204 {
+		t.Fatalf("litellm favicon = %d", rec.Code)
+	}
+}
+
 func TestTelnetHandler(t *testing.T) {
 	log, dir := testLog(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

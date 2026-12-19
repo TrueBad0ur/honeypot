@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ssh-honeypot/internal/loot"
+	"ssh-honeypot/internal/payloads"
 	"ssh-honeypot/internal/servicelog"
 	"ssh-honeypot/internal/shell"
 )
@@ -102,6 +103,10 @@ func TelnetHandler(log *servicelog.Log) func(net.Conn) {
 			},
 		})
 		state := shell.NewSession(user, hostname, persona)
+		state.RemoteIP = ip
+		if log != nil {
+			state.Downloader = payloads.ForDir(log.Dir())
+		}
 		writeCRLF(conn, "\r\nWelcome to "+hostname+"\r\n")
 		writeCRLF(conn, user+"@"+hostname+":~# ")
 		for {

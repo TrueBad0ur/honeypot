@@ -33,6 +33,15 @@ func fakeDockerID(data string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func dockerContainerID(path, suffix string) string {
+	id := strings.TrimPrefix(path, "/containers/")
+	id = strings.TrimSuffix(id, suffix)
+	if i := strings.IndexByte(id, '/'); i >= 0 {
+		id = id[:i]
+	}
+	return id
+}
+
 func dockerBodyExtra(body string) map[string]string {
 	extra := map[string]string{}
 	var m map[string]any
@@ -114,6 +123,19 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 			extra = dockerBodyExtra(body)
 			resp := `{"Id":"` + id + `","Warnings":[]}`
 			respondExtra(w, r, l, body, 201, jsonContentType(r), resp, headers, extra)
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/attach"):
+			extra := map[string]string{"container_id": truncatePreview(dockerContainerID(p, "/attach"), 128)}
+			if hijacker, ok := w.(http.Hijacker); ok {
+				conn, buf, err := hijacker.Hijack()
+				if err == nil {
+					l.logRequest(r, body, 101, "", extra)
+					_, _ = buf.WriteString("HTTP/1.1 101 UPGRADED\r\nApi-Version: 1.45\r\nDocker-Experimental: false\r\nOstype: linux\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+					_ = buf.Flush()
+					_ = conn.Close()
+					return
+				}
+			}
+			respondExtra(w, r, l, body, 101, "application/vnd.docker.raw-stream", "", headers, extra)
 		case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/start"):
 			respond(w, r, l, body, 204, "", "", headers)
 		case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && (strings.HasSuffix(p, "/stop") || strings.HasSuffix(p, "/kill") || strings.HasSuffix(p, "/restart")):

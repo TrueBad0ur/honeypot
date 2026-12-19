@@ -22,6 +22,7 @@ import (
 
 	"ssh-honeypot/internal/config"
 	"ssh-honeypot/internal/loot"
+	"ssh-honeypot/internal/payloads"
 	"ssh-honeypot/internal/servicelog"
 	"ssh-honeypot/internal/shell"
 )
@@ -164,6 +165,10 @@ func (s *Server) getSessionState(sess ssh.Session) *shell.Session {
 		return st
 	}
 	st := shell.NewSession(sess.User(), hostname, persona)
+	st.RemoteIP = remoteIP(sess.RemoteAddr())
+	if s.log != nil {
+		st.Downloader = payloads.ForDir(s.log.Dir())
+	}
 	s.state[key] = st
 	return st
 }

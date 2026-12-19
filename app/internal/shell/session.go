@@ -8,18 +8,24 @@ import (
 
 const maxVirtualFile = 256 << 10
 
+type FileDownloader interface {
+	Download(remoteIP, rawURL, suggestedName, source string) (content []byte, size int64, err error)
+}
+
 // Session keeps per-connection shell state: current directory, env and an
 // in-memory virtual filesystem written by attacker commands.
 type Session struct {
-	Username string
-	Hostname string
-	Persona  Persona
-	Cwd      string
-	Home     string
-	Env      map[string]string
-	Files    map[string]string
-	Dirs     map[string]bool
-	LastExit int
+	Username   string
+	Hostname   string
+	Persona    Persona
+	RemoteIP   string
+	Downloader FileDownloader
+	Cwd        string
+	Home       string
+	Env        map[string]string
+	Files      map[string]string
+	Dirs       map[string]bool
+	LastExit   int
 }
 
 func NewSession(username, hostname string, p Persona) *Session {
@@ -291,6 +297,7 @@ func splitLogical(s string) []logicalPart {
 		op = nextOp
 	}
 	inSingle, inDouble := false, false
+	parenDepth := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch c {
@@ -310,21 +317,31 @@ func splitLogical(s string) []logicalPart {
 				i++
 				current.WriteByte(s[i])
 			}
-		case ';':
+		case '(':
 			if !inSingle && !inDouble {
+				parenDepth++
+			}
+			current.WriteByte(c)
+		case ')':
+			if !inSingle && !inDouble && parenDepth > 0 {
+				parenDepth--
+			}
+			current.WriteByte(c)
+		case ';':
+			if !inSingle && !inDouble && parenDepth == 0 {
 				emit(";")
 			} else {
 				current.WriteByte(c)
 			}
 		case '&':
-			if !inSingle && !inDouble && i+1 < len(s) && s[i+1] == '&' {
+			if !inSingle && !inDouble && parenDepth == 0 && i+1 < len(s) && s[i+1] == '&' {
 				i++
 				emit("&&")
 			} else {
 				current.WriteByte(c)
 			}
 		case '|':
-			if !inSingle && !inDouble && i+1 < len(s) && s[i+1] == '|' {
+			if !inSingle && !inDouble && parenDepth == 0 && i+1 < len(s) && s[i+1] == '|' {
 				i++
 				emit("||")
 			} else {

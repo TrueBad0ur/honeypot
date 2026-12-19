@@ -83,8 +83,12 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, logBody, 200, "text/html; charset=utf-8", resp, headers, extra)
 		case r.Method == http.MethodGet && routePath == "/crumbIssuer/api/json":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"crumb":"a1b2c3d4e5f6","crumbRequestField":"Jenkins-Crumb"}`, headers)
-		case r.Method == http.MethodGet && routePath == "/api/json":
+		case r.Method == http.MethodGet && (routePath == "/api/json" || routePath == "/api" || routePath == "/api/"):
 			respond(w, r, l, body, 200, jsonContentType(r), `{"_class":"hudson.model.Hudson","mode":"NORMAL","nodeName":"","numExecutors":2,"quietingDown":false,"jobs":[{"name":"prod-deploy","url":"http://127.0.0.1:8080/job/prod-deploy/","color":"blue"}]}`, headers)
+		case r.Method == http.MethodGet && routePath == "/version":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"version":"2.492.1"}`, headers)
+		case r.Method == http.MethodGet && routePath == "/favicon.ico":
+			respond(w, r, l, body, 204, "image/x-icon", "", headers)
 		case r.Method == http.MethodGet && routePath == "/whoAmI/api/json":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"name":"anonymous","authenticated":false,"authorities":["anonymous"]}`, headers)
 		case r.Method == http.MethodGet && routePath == "/computer/api/json":
