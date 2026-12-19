@@ -18,7 +18,7 @@ type Persona struct {
 	OSRelease      string
 	DistroRelease  string
 	UptimeSeconds  float64
-	Container      string // "", "docker" or "kube"
+	Container      string // "", or "kube" for a Kubernetes pod
 	ServiceAccount bool
 	KubeNamespace  string
 }
@@ -33,7 +33,7 @@ var personas = []Persona{
 		Arch:          "x86_64",
 		CPUs:          4,
 		CPUModel:      "Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz",
-		GPUModel:      "NVIDIA GeForce GTX 1660 SUPER",
+		GPUModel:      "NVIDIA A100-SXM4-80GB",
 		GPUVendor:     "nvidia",
 		Virt:          "kvm",
 		MemTotalMB:    8192,
@@ -59,7 +59,7 @@ BUG_REPORT_URL="https://bugs.debian.org/"
 		Arch:          "x86_64",
 		CPUs:          8,
 		CPUModel:      "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
-		GPUModel:      "NVIDIA GeForce RTX 3060",
+		GPUModel:      "NVIDIA H100 80GB HBM3",
 		GPUVendor:     "nvidia",
 		Virt:          "kvm",
 		MemTotalMB:    16384,
@@ -88,7 +88,7 @@ UBUNTU_CODENAME=jammy
 		Arch:          "aarch64",
 		CPUs:          2,
 		CPUModel:      "Cortex-A53",
-		GPUModel:      "NVIDIA GeForce GTX 1650",
+		GPUModel:      "NVIDIA A100 80GB PCIe",
 		GPUVendor:     "nvidia",
 		Virt:          "kvm",
 		MemTotalMB:    2048,
@@ -111,7 +111,7 @@ BUG_REPORT_URL="https://gitlab.alpinelinux.org/alpine/aports/-/issues"
 		Arch:          "x86_64",
 		CPUs:          16,
 		CPUModel:      "Intel(R) Xeon(R) Gold 6248 CPU @ 2.50GHz",
-		GPUModel:      "NVIDIA GeForce GTX 1080",
+		GPUModel:      "NVIDIA A100-SXM4-80GB",
 		GPUVendor:     "nvidia",
 		Virt:          "kvm",
 		MemTotalMB:    32768,
@@ -138,7 +138,7 @@ BUG_REPORT_URL="https://bugs.centos.org/"
 		Arch:          "x86_64",
 		CPUs:          12,
 		CPUModel:      "AMD Ryzen 9 5900X 12-Core Processor",
-		GPUModel:      "NVIDIA GeForce RTX 3060",
+		GPUModel:      "NVIDIA H100 80GB HBM3",
 		GPUVendor:     "nvidia",
 		Virt:          "none",
 		MemTotalMB:    65536,
@@ -159,17 +159,17 @@ UBUNTU_CODENAME=focal
 		UptimeSeconds: 134500000,
 	},
 	{
-		Name:          "debian12-docker",
-		Hostname:      "app-docker-01",
-		IP:            "172.17.0.4",
+		Name:          "debian12-ai-x64",
+		Hostname:      "gpu-node-02",
+		IP:            "10.0.1.42",
 		KernelRelease: "6.1.0-21-amd64",
 		KernelVersion: "#1 SMP PREEMPT_DYNAMIC Debian 6.1.90-1 (2024-05-03)",
 		Arch:          "x86_64",
 		CPUs:          4,
 		CPUModel:      "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
-		GPUModel:      "NVIDIA GeForce RTX 2070",
+		GPUModel:      "NVIDIA H100 80GB HBM3",
 		GPUVendor:     "nvidia",
-		Virt:          "docker",
+		Virt:          "kvm",
 		MemTotalMB:    16384,
 		OSRelease: `PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
 NAME="Debian GNU/Linux"
@@ -183,7 +183,6 @@ BUG_REPORT_URL="https://bugs.debian.org/"
 `,
 		DistroRelease: "12.5",
 		UptimeSeconds: 112000000,
-		Container:     "docker",
 	},
 	{
 		Name:          "ubuntu22-k8s-x64",
@@ -194,9 +193,9 @@ BUG_REPORT_URL="https://bugs.debian.org/"
 		Arch:          "x86_64",
 		CPUs:          4,
 		CPUModel:      "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
-		GPUModel:      "NVIDIA Tesla T4",
+		GPUModel:      "NVIDIA A100 80GB PCIe",
 		GPUVendor:     "nvidia",
-		Virt:          "docker",
+		Virt:          "kvm",
 		MemTotalMB:    8192,
 		OSRelease: `PRETTY_NAME="Ubuntu 22.04.3 LTS"
 NAME="Ubuntu"

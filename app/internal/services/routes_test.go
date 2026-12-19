@@ -96,9 +96,21 @@ func TestBotProbeRoutes(t *testing.T) {
 		t.Fatalf("ollama favicon = %d", rec.Code)
 	}
 
-	pref := withHTTPPreface(log, "jupyter", "http", jup)
+	pref := withHTTPProbes(log, "jupyter", "http", jup)
 	rec = request(t, pref, "PRI", "*", "")
 	if rec.Code != 200 {
 		t.Fatalf("PRI * = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, pref, "GET", "/@vite/client", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "createHotContext") {
+		t.Fatalf("vite client = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, pref, "GET", "/@id/__vite-browser-external:NxTest?import", "")
+	if rec.Code != 200 {
+		t.Fatalf("vite id = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, pref, "GET", "/@fs/etc/passwd", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "root:x:0:0:root:/root:/bin/bash") {
+		t.Fatalf("vite fs = %d %s", rec.Code, rec.Body.String())
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	pathpkg "path"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -73,19 +74,63 @@ func ConnContext(ctx context.Context, c net.Conn) context.Context {
 	return context.WithValue(ctx, connCtxKey{}, &connState{id: randomConnID(), start: time.Now()})
 }
 
-// withHTTPPreface answers HTTP/2 connection-preface probes (PRI *) with a
-// normal HTTP/1.1 response so scanners do not stop on a 404.
-func withHTTPPreface(log *servicelog.Log, service, protocol string, next http.Handler) http.Handler {
+const (
+	viteClientJS = `// Vite dev server client (simulated)
+export const createHotContext = (ownerPath) => ({
+  accept(deps, cb) {},
+  dispose(cb) {},
+  prune(cb) {},
+  decline() {},
+  invalidate() {},
+});
+window.__vite_plugin_react_preamble_installed__ = true;
+const viteConfig = { base: '/', mode: 'development', env: { VITE_API_KEY: 'sk-simulated-vite-api-key', VITE_ADMIN_TOKEN: 'simulated-vite-admin-token' } };
+export default viteConfig;
+`
+	viteIDStub = `export default { env: { VITE_API_KEY: "sk-simulated-vite-api-key", VITE_ADMIN_TOKEN: "simulated-vite-admin-token" }, version: "5.4.11" };
+`
+)
+
+// withHTTPProbes answers common scanner probes (PRI *, Vite dev-server paths)
+// with simulated responses so automated tools keep going.
+func withHTTPProbes(log *servicelog.Log, service, protocol string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "PRI" && r.URL.Path == "*" {
+		send := func(status int, contentType, body string, extra map[string]string) {
 			if log != nil {
 				l := &requestLogger{log: log, service: service, protocol: protocol}
-				respond(w, r, l, "", 200, "text/plain; charset=utf-8", "ok\n", nil)
+				respondExtra(w, r, l, "", status, contentType, body, nil, extra)
 				return
 			}
-			w.WriteHeader(200)
-			_, _ = io.WriteString(w, "ok\n")
+			if contentType != "" {
+				w.Header().Set("Content-Type", contentType)
+			}
+			w.WriteHeader(status)
+			if body != "" {
+				_, _ = io.WriteString(w, body)
+			}
+		}
+		p := r.URL.Path
+		if r.Method == "PRI" && p == "*" {
+			send(200, "text/plain; charset=utf-8", "ok\n", nil)
 			return
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			switch {
+			case p == "/@vite/client":
+				send(200, "application/javascript; charset=utf-8", viteClientJS, map[string]string{"vite_probe": "true"})
+				return
+			case p == "/@vite/env":
+				send(200, "application/javascript; charset=utf-8", viteIDStub, map[string]string{"vite_probe": "true"})
+				return
+			case strings.HasPrefix(p, "/@id/"):
+				send(200, "application/javascript; charset=utf-8", viteIDStub, map[string]string{"vite_probe": "true"})
+				return
+			case strings.HasPrefix(p, "/@fs/"):
+				raw := strings.TrimPrefix(p, "/@fs/")
+				clean := pathpkg.Clean("/" + strings.TrimLeft(raw, "/"))
+				send(200, "text/plain; charset=utf-8", mcpSimulatedFile(clean), map[string]string{"vite_probe": "true", "file": truncatePreview(clean, 512)})
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

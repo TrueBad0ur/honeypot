@@ -868,13 +868,13 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		if isRoot(username) {
 			out.WriteString("uid=0(root) gid=0(root) groups=0(root)\n")
 		} else {
-			out.WriteString(fmt.Sprintf("uid=1000(%s) gid=1000(%s) groups=1000(%s),27(sudo),999(docker)\n", username, username, username))
+			out.WriteString(fmt.Sprintf("uid=1000(%s) gid=1000(%s) groups=1000(%s),27(sudo),44(video),999(render)\n", username, username, username))
 		}
 	case "groups":
 		if isRoot(username) {
 			out.WriteString("root\n")
 		} else {
-			out.WriteString(username + " sudo docker\n")
+			out.WriteString(username + " sudo video render\n")
 		}
 	case "pwd":
 		out.WriteString(s.Cwd + "\n")
@@ -1099,7 +1099,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		}
 	case "mount":
 		if p.Container != "" {
-			out.WriteString("overlay on / type overlay (rw,relatime,lowerdir=/var/lib/docker/overlay2/l/SIMULATED,upperdir=/var/lib/docker/overlay2/SIMULATED/diff)\nproc on /proc type proc (rw,nosuid,nodev,noexec,relatime)\n")
+			out.WriteString("overlay on / type overlay (rw,relatime,lowerdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/SIMULATED/fs,upperdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/SIMULATED/diff)\nproc on /proc type proc (rw,nosuid,nodev,noexec,relatime)\n")
 		} else {
 			out.WriteString("sysfs on /sys type sysfs (rw,nosuid,nodev,noexec)\nproc on /proc type proc (rw,nosuid,nodev,noexec)\n/dev/sda1 on / type ext4 (rw,relatime)\n")
 		}
@@ -1165,9 +1165,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 			out.WriteString("The connection to the server localhost:8080 was refused - did you specify the right host or port?\n")
 		}
 	case "docker":
-		if strings.Contains(seg, "ps") || strings.Contains(seg, "images") {
-			out.WriteString("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n")
-		}
+		out.WriteString("bash: docker: command not found\n")
 	case "lsblk":
 		out.WriteString("NAME   MAJ:MIN RM  SIZE RO TYPE MOUNTPOINT\nsda      8:0    0   40G  0 disk\n└─sda1   8:1    0   40G  0 part /\n")
 	case "iptables":
@@ -1602,16 +1600,10 @@ func catFile(file string, s *Session) (string, bool) {
 	case strings.HasSuffix(file, "/.bashrc") || strings.HasSuffix(file, "/.profile"):
 		return "# ~/.bashrc\nPATH=$PATH:/usr/local/bin\nalias ll='ls -la'\n", true
 	case file == "/.dockerenv":
-		if p.Container != "" {
-			return "", true
-		}
 		return "", false
 	case file == "/proc/1/cgroup":
 		if p.Container == "kube" {
 			return "0::/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod7d9f8b6c5d_abcd.slice/cri-containerd-1234567890abcdef.scope\n", true
-		}
-		if p.Container == "docker" {
-			return "0::/docker/1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef\n", true
 		}
 		return "0::/init.scope\n", true
 	case file == "/proc/1/cmdline":
@@ -1661,7 +1653,7 @@ func catFile(file string, s *Session) (string, bool) {
 	case strings.Contains(file, "/etc/passwd"):
 		return passwdContent(username), true
 	case strings.Contains(file, "/etc/group"):
-		return "root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nsudo:x:27:\ndocker:x:999:\n" + username + ":x:1000:\n", true
+		return "root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nsudo:x:27:\nvideo:x:44:\nrender:x:999:\n" + username + ":x:1000:\n", true
 	case strings.Contains(file, "/etc/shadow"):
 		return "root:*:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n" + username + ":$6$simulated$abcdefghijklmnopqrstuvwx:19000:0:99999:7:::\n", true
 	case strings.Contains(file, "/etc/sudoers"):
@@ -2355,7 +2347,7 @@ func readlinkOutput(args []string, s *Session) string {
 func pidofOutput(args []string) string {
 	for _, a := range nonFlagArgs(args) {
 		switch a {
-		case "cache", "redis", "nginx", "docker", "containerd":
+		case "cache", "redis", "nginx", "containerd":
 			return "1234\n"
 		}
 	}
@@ -2965,7 +2957,7 @@ func toolPath(name string) string {
 	case "cat", "ls", "chmod", "chown", "rm", "mv", "cp", "mkdir", "touch", "uname",
 		"hostname", "grep", "egrep", "awk", "sed", "base64", "ssh", "scp", "ssh-keygen", "curl",
 		"wget", "python", "python3", "perl", "php", "gcc", "cc", "nc", "tftp", "busybox",
-		"nproc", "ping", "systemctl", "crontab", "docker", "kubectl", "nvidia-smi", "sudo",
+		"nproc", "ping", "systemctl", "crontab", "kubectl", "nvidia-smi", "sudo",
 		"nohup", "setsid", "timeout", "nice", "chattr", "lsattr", "openssl", "tar", "gzip",
 		"xz", "find", "kill", "pkill", "killall", "netstat", "ss", "ifconfig", "ip", "ps",
 		"top", "free", "df", "w", "who", "last", "lscpu", "lspci", "dmidecode", "mount",

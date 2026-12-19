@@ -95,7 +95,7 @@ func New(cfg config.Config, log *servicelog.Log) (*Manager, error) {
 		if sp.tls {
 			protocol = "https"
 		}
-		handler := withConnTracking(withHTTPPreface(log, svcName, protocol, sp.handler))
+		handler := withConnTracking(withHTTPProbes(log, svcName, protocol, sp.handler))
 		srv := &http.Server{
 			Addr:              addr,
 			Handler:           handler,

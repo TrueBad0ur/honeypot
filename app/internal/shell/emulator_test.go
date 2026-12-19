@@ -52,7 +52,7 @@ func TestEmulateCommand(t *testing.T) {
 		t.Errorf("echo = %q", got)
 	}
 	nvidia := personas[3]
-	if got := EmulateCommand("nvidia-smi -q | grep 'Product Name' | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9,$10,$11}'", "bot", "box", nvidia); !strings.Contains(got, "GTX 1080") {
+	if got := EmulateCommand("nvidia-smi -q | grep 'Product Name' | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9,$10,$11}'", "bot", "box", nvidia); !strings.Contains(got, "A100-SXM4-80GB") {
 		t.Errorf("nvidia pipeline = %q", got)
 	}
 	if got := EmulateCommand("nvidia-smi", "bot", "box", p); !strings.Contains(got, "Product Name") || strings.Contains(got, "command not found") {
@@ -118,7 +118,7 @@ func TestEmulateCommand(t *testing.T) {
 	if got := EmulateCommand(`nvidia-smi -q | grep "Product Name" | wc -l | head -c 1`, "bot", "box", noGPU); got != "0" {
 		t.Errorf("nvidia non-gpu check = %q", got)
 	}
-	if got := EmulateCommand(`nvidia-smi -q | grep "Product Name"`, "bot", "box", nvidia); !strings.Contains(got, "Product Name") || !strings.Contains(got, "GTX 1080") {
+	if got := EmulateCommand(`nvidia-smi -q | grep "Product Name"`, "bot", "box", nvidia); !strings.Contains(got, "Product Name") || !strings.Contains(got, "A100-SXM4-80GB") {
 		t.Errorf("nvidia product name = %q", got)
 	}
 	if got := EmulateCommand(`lspci | egrep VGA | grep Radeon | wc -l | head -c 1`, "bot", "box", p); got != "1" {
@@ -127,10 +127,10 @@ func TestEmulateCommand(t *testing.T) {
 	if got := EmulateCommand(`lspci | egrep VGA | grep -c NVIDIA`, "bot", "box", nvidia); strings.TrimSpace(got) != "1" {
 		t.Errorf("nvidia lspci detection = %q", got)
 	}
-	if got := EmulateCommand(`lspci | egrep VGA && lspci | grep 3D`, "bot", "box", nvidia); !strings.Contains(got, "NVIDIA Corporation GeForce GTX 1080") || strings.Contains(got, "NVIDIA Corporation NVIDIA") {
+	if got := EmulateCommand(`lspci | egrep VGA && lspci | grep 3D`, "bot", "box", nvidia); !strings.Contains(got, "NVIDIA Corporation A100-SXM4-80GB") || strings.Contains(got, "NVIDIA Corporation NVIDIA") {
 		t.Errorf("nvidia lspci line = %q", got)
 	}
-	if got := EmulateCommand(`lspci | grep "3D controller" | cut -f5- -d ' '`, "bot", "box", nvidia); strings.TrimSpace(got) == "" || !strings.Contains(got, "GeForce GTX 1080") {
+	if got := EmulateCommand(`lspci | grep "3D controller" | cut -f5- -d ' '`, "bot", "box", nvidia); strings.TrimSpace(got) == "" || !strings.Contains(got, "A100-SXM4-80GB") {
 		t.Errorf("nvidia 3D controller = %q", got)
 	}
 	if got := EmulateCommand(`lspci | grep VGA -c`, "bot", "box", nvidia); strings.TrimSpace(got) != "2" {
@@ -285,8 +285,16 @@ func TestSessionContainerPersona(t *testing.T) {
 	if got := s.Emulate("hostname"); got != k8s.Hostname+"\n" {
 		t.Fatalf("hostname = %q", got)
 	}
-	if got := s.Emulate("test -f /.dockerenv && echo yes"); got != "yes\n" {
+	if got := s.Emulate("test -f /.dockerenv && echo yes"); got != "" {
 		t.Fatalf("dockerenv = %q", got)
+	}
+	if got := s.Emulate("id"); strings.Contains(got, "docker") {
+		t.Fatalf("id mentions docker: %q", got)
+	}
+	for _, p := range personas {
+		if strings.Contains(strings.ToLower(p.Name+p.Hostname+p.Virt+p.GPUModel), "docker") {
+			t.Fatalf("persona indicates docker: %+v", p)
+		}
 	}
 	if got := s.Emulate("cat /proc/1/cgroup"); !strings.Contains(got, "kubepods") {
 		t.Fatalf("cgroup = %q", got)
