@@ -1769,7 +1769,13 @@ func lspciOutput(rest string, p Persona) string {
 		}
 		return "0\n"
 	}
-	if strings.Contains(rest, "VGA") || strings.Contains(rest, "3D") || strings.Contains(rest, "Radeon") {
+	if strings.Contains(rest, "3D") {
+		if line := gpu3DLspciLine(p); line != "" {
+			return line + "\n"
+		}
+		return ""
+	}
+	if strings.Contains(rest, "VGA") || strings.Contains(rest, "Radeon") {
 		if p.GPUVendor != "" {
 			return gpuLspciLine(p) + "\n"
 		}
@@ -1777,15 +1783,35 @@ func lspciOutput(rest string, p Persona) string {
 	}
 	lines := []string{
 		"00:00.0 Host bridge: Intel Corporation 8th Gen Core Processor Host Bridge/DRAM Registers (rev 07)",
-		gpuLspciLine(p),
+	}
+	gpuLine := gpuLspciLine(p)
+	lines = append(lines, gpuLine)
+	if !strings.Contains(gpuLine, "3D controller") {
+		if line := gpu3DLspciLine(p); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines,
 		"02:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Ellesmere [Radeon RX 580]",
 		"00:14.0 USB controller: Intel Corporation 200 Series/Z370 Chipset Family USB 3.0 xHCI Controller",
 		"00:16.0 Communication controller: Intel Corporation 200 Series PCH CSME HECI",
 		"00:17.0 SATA controller: Intel Corporation 200 Series PCH SATA controller [AHCI mode]",
 		"00:1f.0 ISA bridge: Intel Corporation 200 Series PCH LPC/eSPI Controller",
 		"00:1f.6 Ethernet controller: Intel Corporation Ethernet Connection (2) I219-V",
-	}
+	)
 	return strings.Join(lines, "\n") + "\n"
+}
+
+func gpu3DLspciLine(p Persona) string {
+	switch p.GPUVendor {
+	case "nvidia":
+		name := strings.TrimPrefix(p.GPUModel, "NVIDIA ")
+		return "03:00.0 3D controller: NVIDIA Corporation " + name + " (rev a1)"
+	case "amd":
+		return "03:00.0 3D controller: " + p.GPUModel
+	default:
+		return ""
+	}
 }
 
 func gpuLspciLine(p Persona) string {

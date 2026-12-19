@@ -130,6 +130,12 @@ func TestEmulateCommand(t *testing.T) {
 	if got := EmulateCommand(`lspci | egrep VGA && lspci | grep 3D`, "bot", "box", nvidia); !strings.Contains(got, "NVIDIA Corporation GeForce GTX 1080") || strings.Contains(got, "NVIDIA Corporation NVIDIA") {
 		t.Errorf("nvidia lspci line = %q", got)
 	}
+	if got := EmulateCommand(`lspci | grep "3D controller" | cut -f5- -d ' '`, "bot", "box", nvidia); strings.TrimSpace(got) == "" || !strings.Contains(got, "GeForce GTX 1080") {
+		t.Errorf("nvidia 3D controller = %q", got)
+	}
+	if got := EmulateCommand(`lspci | grep VGA -c`, "bot", "box", nvidia); strings.TrimSpace(got) != "2" {
+		t.Errorf("nvidia VGA count = %q", got)
+	}
 	if got := EmulateCommand("uptime", "bot", "box", p); !strings.Contains(got, "up 1428 days") || strings.Contains(got, "2 days") {
 		t.Errorf("uptime = %q", got)
 	}
