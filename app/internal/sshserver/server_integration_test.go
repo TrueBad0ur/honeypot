@@ -166,7 +166,7 @@ func TestSSHExecStateHasshAndSFTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = scpSess.Start("scp -t /tmp/payload.sh")
+	_ = scpSess.Start(`scp -qt "/tmp/payload.sh"`)
 	// wait for initial ack byte
 	var ack [1]byte
 	if _, err := io.ReadFull(scpOut, ack[:]); err != nil && err != io.EOF {

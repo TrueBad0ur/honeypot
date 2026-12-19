@@ -46,7 +46,7 @@ func telnetReadLine(rd *bufio.Reader) (string, error) {
 		if c == '\n' {
 			return strings.TrimRight(b.String(), "\r"), nil
 		}
-		if c == '\r' || c == 0 {
+		if c == '\r' || c == 0 || (c < 0x20 && c != '\t') {
 			continue
 		}
 		if b.Len() < 4096 {

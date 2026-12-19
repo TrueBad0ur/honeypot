@@ -214,21 +214,151 @@ func EmulateCommand(line, username, hostname string, p Persona) string {
 	return NewSession(username, hostname, p).Emulate(line)
 }
 
+type controlFrame struct {
+	kind    string
+	active  bool
+	matched bool
+}
+
+func framesActive(frames []controlFrame) bool {
+	for _, f := range frames {
+		if !f.active {
+			return false
+		}
+	}
+	return true
+}
+
+func parentFramesActive(frames []controlFrame) bool {
+	if len(frames) <= 1 {
+		return true
+	}
+	return framesActive(frames[:len(frames)-1])
+}
+
+func firstWord(s string) (string, string) {
+	i := 0
+	for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+		i++
+	}
+	return s[:i], strings.TrimSpace(s[i:])
+}
+
+func (s *Session) runCondition(cond string, depth int) bool {
+	if strings.TrimSpace(cond) == "" {
+		s.LastExit = 1
+		return false
+	}
+	s.emulateDepth(cond, depth+1)
+	return s.LastExit == 0
+}
+
 func (s *Session) emulateDepth(line string, depth int) string {
 	if depth > 4 {
 		return ""
 	}
 	var out strings.Builder
+	var frames []controlFrame
 	for _, ln := range strings.Split(line, "\n") {
 		for _, part := range splitLogical(ln) {
 			seg := strings.TrimSpace(s.expandVars(part.cmd))
 			if seg == "" {
 				continue
 			}
-			if part.op == "&&" && s.LastExit != 0 {
+			word, rest := firstWord(seg)
+			skipOp := (part.op == "&&" && s.LastExit != 0) || (part.op == "||" && s.LastExit == 0)
+			switch word {
+			case "if":
+				ok := false
+				if !skipOp && framesActive(frames) {
+					ok = s.runCondition(rest, depth)
+				}
+				matched := ok || skipOp
+				frames = append(frames, controlFrame{kind: "if", active: ok, matched: matched})
+				continue
+			case "elif":
+				if len(frames) == 0 || frames[len(frames)-1].kind != "if" {
+					continue
+				}
+				ok := false
+				top := &frames[len(frames)-1]
+				if !skipOp && parentFramesActive(frames) && !top.matched {
+					ok = s.runCondition(rest, depth)
+				}
+				top.active = ok
+				if ok {
+					top.matched = true
+				}
+				continue
+			case "else":
+				if len(frames) == 0 || frames[len(frames)-1].kind != "if" {
+					continue
+				}
+				top := &frames[len(frames)-1]
+				parent := parentFramesActive(frames)
+				top.active = parent && !top.matched
+				if parent {
+					top.matched = true
+				}
+				if rest != "" && !skipOp && top.active {
+					out.WriteString(s.emulateDepth(rest, depth+1))
+				}
+				continue
+			case "fi":
+				if len(frames) > 0 && frames[len(frames)-1].kind == "if" {
+					frames = frames[:len(frames)-1]
+				}
+				continue
+			case "while", "until":
+				ok := false
+				if !skipOp && framesActive(frames) {
+					ok = s.runCondition(rest, depth)
+					if word == "until" {
+						ok = !ok
+					}
+				}
+				frames = append(frames, controlFrame{kind: "while", active: ok})
+				continue
+			case "for", "select":
+				parent := !skipOp && framesActive(frames)
+				if parent {
+					f := strings.Fields(rest)
+					if len(f) >= 3 && f[1] == "in" {
+						s.Env[f[0]] = f[2]
+					} else if len(f) >= 1 {
+						s.Env[f[0]] = ""
+					}
+				}
+				frames = append(frames, controlFrame{kind: word, active: parent})
+				continue
+			case "do", "then":
+				if rest != "" && !skipOp && framesActive(frames) {
+					out.WriteString(s.emulateDepth(rest, depth+1))
+				}
+				continue
+			case "done":
+				if len(frames) > 0 {
+					switch frames[len(frames)-1].kind {
+					case "while", "for", "select":
+						frames = frames[:len(frames)-1]
+					}
+				}
+				continue
+			case "case":
+				frames = append(frames, controlFrame{kind: "case", active: !skipOp && framesActive(frames)})
+				continue
+			case "esac":
+				if len(frames) > 0 && frames[len(frames)-1].kind == "case" {
+					frames = frames[:len(frames)-1]
+				}
+				continue
+			case "{", "}":
+				if rest != "" && !skipOp && framesActive(frames) {
+					out.WriteString(s.emulateDepth(rest, depth+1))
+				}
 				continue
 			}
-			if part.op == "||" && s.LastExit == 0 {
+			if !framesActive(frames) || skipOp {
 				continue
 			}
 			s.LastExit = 0
@@ -243,6 +373,10 @@ func (s *Session) emulatePipeline(seg string, depth int) string {
 	if len(parts) == 1 {
 		clean, outPath, appendOut, discard := stripRedirects(seg)
 		if clean == "" {
+			if outPath != "" {
+				s.WriteFile(outPath, "", appendOut)
+				return ""
+			}
 			return ""
 		}
 		out := s.emulateSingle(clean, depth)
@@ -300,6 +434,8 @@ func (s *Session) applyPipeline(input, part string, depth int) string {
 		return applyHeadTail(input, args, true)
 	case "tail":
 		return applyHeadTail(input, args, false)
+	case "more":
+		return input
 	case "cut":
 		return applyCut(input, args)
 	case "tr":
@@ -364,7 +500,9 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	}
 
 	switch cmd {
-	case "for", "do", "done", "if", "then", "fi", "else", "break":
+	case "for", "do", "done", "if", "then", "fi", "else", "elif", "while", "until",
+		"select", "case", "esac", "function", "return", "continue", "break", "read", ":",
+		"xargs", "start", "enable", "config", "system", "linuxshell", "shell", "su":
 		return ""
 	}
 
@@ -519,6 +657,17 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		out.WriteString(printfOutput(restArgs))
 	case "cat":
 		out.WriteString(catOutput(restArgs, s))
+	case "more":
+		files := nonFlagArgs(restArgs)
+		if len(files) > 0 {
+			out.WriteString(catOutput(files, s))
+		}
+	case "hexdump":
+		out.WriteString(hexdumpOutput(restArgs, s))
+	case "readlink":
+		out.WriteString(readlinkOutput(restArgs, s))
+	case "pidof":
+		out.WriteString(pidofOutput(restArgs))
 	case "head", "tail":
 		files := nonFlagArgs(restArgs)
 		if len(files) > 0 {
@@ -723,6 +872,10 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		out.WriteString(freeOutput(p))
 	case "df":
 		out.WriteString(dfOutput(p))
+	case "dd":
+		out.WriteString(ddOutput(restArgs, s))
+	case "file":
+		out.WriteString(fileOutput(restArgs, s))
 	case "w", "who":
 		out.WriteString(fmt.Sprintf("%s pts/0 1.2.3.4 12:34  still logged in\nroot  tty1  Jan 14 10:00\n", username))
 	case "last", "lastlog":
@@ -1130,6 +1283,10 @@ func catFile(file string, s *Session) (string, bool) {
 	switch {
 	case strings.HasSuffix(file, "/dev/null") || file == "/dev/null":
 		return "", true
+	case isSystemBinaryPath(file):
+		return fakeBinaryContent, true
+	case strings.HasSuffix(file, "/.bashrc") || strings.HasSuffix(file, "/.profile"):
+		return "# ~/.bashrc\nPATH=$PATH:/usr/local/bin\nalias ll='ls -la'\n", true
 	case file == "/.dockerenv":
 		if p.Container != "" {
 			return "", true
@@ -1371,7 +1528,7 @@ func curlOutput(seg string, args []string, s *Session) string {
 	}
 	u := findURL(args)
 	if u == "" {
-		return "bash: curl: command not found\n"
+		return "curl: try 'curl --help' or 'curl --manual' for more information\n"
 	}
 	quiet := hasFlag(args, "s") || hasFlag(args, "S") || strings.Contains(seg, "--silent")
 	outputFile := flagValue(args, "-o", "--output")
@@ -1389,7 +1546,7 @@ func curlOutput(seg string, args []string, s *Session) string {
 func wgetOutput(seg string, args []string, s *Session) string {
 	u := findURL(args)
 	if u == "" {
-		return "bash: wget: command not found\n"
+		return "BusyBox v1.36.1 (2024-01-15 12:00:00 UTC) multi-call binary.\nUsage: wget [-cqS] [--spider] [-O FILE] [-o LOGFILE] [--header STR] [--post-data STR | --post-file FILE] [-Y on/off] [-P DIR] [-U AGENT] [-T SEC] URL...\n\nwget: missing URL\n"
 	}
 	quiet := hasFlag(args, "q") || strings.Contains(seg, "--quiet")
 	outputTarget := ""
@@ -1493,6 +1650,271 @@ func freeOutput(p Persona) string {
 func dfOutput(p Persona) string {
 	return "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        40G   12G   26G  32% /\ntmpfs           " +
 		fmt.Sprintf("%dM", p.MemTotalMB/2) + "     0M    ...   0% /run\n/dev/shm        " + fmt.Sprintf("%dM", p.MemTotalMB/4) + "     0M   ...   0% /dev/shm\n"
+}
+
+const fakeBinaryContent = "\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00>\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00/lib64/ld-linux-x86-64.so.2\x00libc.so.6\x00libpcre2-8.so.0\x00libselinux.so.1\x00GNU\x00"
+
+func isSystemBinaryPath(file string) bool {
+	for _, prefix := range []string{"/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/", "/usr/local/bin/", "/usr/local/sbin/"} {
+		if strings.HasPrefix(file, prefix) && len(file) > len(prefix) && !strings.Contains(strings.TrimPrefix(file, prefix), "/") {
+			return true
+		}
+	}
+	return false
+}
+
+func parseDDSize(v string) int64 {
+	v = strings.TrimSpace(strings.ToLower(v))
+	mult := int64(1)
+	for _, suffix := range []struct {
+		s string
+		m int64
+	}{
+		{"gib", 1 << 30}, {"gb", 1 << 30}, {"g", 1 << 30},
+		{"mib", 1 << 20}, {"mb", 1 << 20}, {"m", 1 << 20},
+		{"kib", 1 << 10}, {"kb", 1 << 10}, {"k", 1 << 10},
+	} {
+		if strings.HasSuffix(v, suffix.s) {
+			v = strings.TrimSuffix(v, suffix.s)
+			mult = suffix.m
+			break
+		}
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return int64(n) * mult
+}
+
+func ddOutput(args []string, s *Session) string {
+	bs := int64(512)
+	count := int64(1)
+	inFile, outFile := "", ""
+	statusNone := false
+	for _, a := range args {
+		kv := strings.SplitN(a, "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		switch kv[0] {
+		case "bs":
+			if n := parseDDSize(kv[1]); n > 0 {
+				bs = n
+			}
+		case "count":
+			if n := parseDDSize(kv[1]); n > 0 {
+				count = n
+			}
+		case "if":
+			inFile = kv[1]
+		case "of":
+			outFile = kv[1]
+		case "status":
+			if kv[1] == "none" {
+				statusNone = true
+			}
+		}
+	}
+	if count <= 0 || bs <= 0 {
+		return ""
+	}
+	size := bs * count
+	if size <= 0 || size/bs != count {
+		size = 64 << 10
+		count = 1
+	}
+	var payload string
+	if inFile != "" && inFile != "/dev/zero" && inFile != "/dev/urandom" && inFile != "/dev/random" {
+		data, ok := s.ReadFile(inFile)
+		if !ok {
+			if builtin, bok := catFile(inFile, s); bok {
+				data, ok = builtin, true
+			}
+		}
+		if !ok {
+			s.LastExit = 1
+			return "dd: failed to open '" + inFile + "': No such file or directory\n"
+		}
+		payload = data
+		if int64(len(payload)) > size {
+			payload = payload[:size]
+		}
+	}
+	if payload == "" {
+		n := size
+		if n > 64<<10 {
+			n = 64 << 10
+		}
+		payload = strings.Repeat("\x00", int(n))
+	}
+	toStdout := outFile == "" || outFile == "-" || outFile == "/dev/stdout"
+	if !toStdout && outFile != "/dev/null" {
+		s.WriteFile(outFile, payload, false)
+	}
+	var out strings.Builder
+	if toStdout {
+		out.WriteString(payload)
+	}
+	if !statusNone {
+		fmt.Fprintf(&out, "%d+0 records in\n%d+0 records out\n%d bytes copied, 0.001 s, 12.3 MB/s\n", count, count, size)
+	}
+	return out.String()
+}
+
+func describeFile(path string, data string) string {
+	switch {
+	case strings.HasPrefix(data, "\x7fELF"):
+		return "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, stripped"
+	case strings.HasPrefix(data, "#!"):
+		return "POSIX shell script, ASCII text executable"
+	case data == "":
+		return "empty"
+	case !strings.ContainsFunc(data, func(r rune) bool { return r < 0x20 && r != '\n' && r != '\r' && r != '\t' }):
+		return "ASCII text"
+	default:
+		return "data"
+	}
+}
+
+func fileOutput(args []string, s *Session) string {
+	files := nonFlagArgs(args)
+	if len(files) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, f := range files {
+		abs := s.ResolvePath(f)
+		if data, ok := s.Files[abs]; ok {
+			b.WriteString(f + ": " + describeFile(abs, data) + "\n")
+			continue
+		}
+		if content, ok := catFile(abs, s); ok {
+			if abs == "/dev/null" {
+				b.WriteString(f + ": empty\n")
+			} else {
+				b.WriteString(f + ": " + describeFile(abs, content) + "\n")
+			}
+			continue
+		}
+		s.LastExit = 1
+		b.WriteString(f + ": cannot open `" + f + "' (No such file or directory)\n")
+	}
+	return b.String()
+}
+
+func hexdumpOutput(args []string, s *Session) string {
+	limit := -1
+	skip := 0
+	format := ""
+	canonical := false
+	file := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-e" && i+1 < len(args):
+			format = args[i+1]
+			i++
+		case strings.HasPrefix(a, "-e") && len(a) > 2:
+			format = a[2:]
+		case a == "-n" && i+1 < len(args):
+			limit, _ = strconv.Atoi(args[i+1])
+			i++
+		case strings.HasPrefix(a, "-n") && len(a) > 2:
+			limit, _ = strconv.Atoi(a[2:])
+		case a == "-s" && i+1 < len(args):
+			skip, _ = strconv.Atoi(args[i+1])
+			i++
+		case strings.HasPrefix(a, "-s") && len(a) > 2:
+			skip, _ = strconv.Atoi(a[2:])
+		case a == "-C":
+			canonical = true
+		case strings.HasPrefix(a, "-"):
+		default:
+			file = a
+		}
+	}
+	if file == "" {
+		return ""
+	}
+	content, ok := catFile(s.ResolvePath(file), s)
+	if !ok {
+		s.LastExit = 1
+		return "hexdump: " + file + ": No such file or directory\n"
+	}
+	data := []byte(content)
+	if skip > 0 {
+		if skip >= len(data) {
+			return ""
+		}
+		data = data[skip:]
+	}
+	if limit >= 0 && limit < len(data) {
+		data = data[:limit]
+	}
+	if !canonical && format != "" && strings.Contains(format, "%c") {
+		return string(data)
+	}
+	var b strings.Builder
+	for i := 0; i < len(data); i += 16 {
+		end := i + 16
+		if end > len(data) {
+			end = len(data)
+		}
+		fmt.Fprintf(&b, "%08x  ", i)
+		for j := i; j < i+16; j++ {
+			if j < end {
+				fmt.Fprintf(&b, "%02x ", data[j])
+			} else {
+				b.WriteString("   ")
+			}
+			if j == i+7 {
+				b.WriteByte(' ')
+			}
+		}
+		if canonical {
+			b.WriteString(" |")
+			for j := i; j < end; j++ {
+				c := data[j]
+				if c >= 0x20 && c < 0x7f {
+					b.WriteByte(c)
+				} else {
+					b.WriteByte('.')
+				}
+			}
+			b.WriteString("|")
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func readlinkOutput(args []string, s *Session) string {
+	files := nonFlagArgs(args)
+	if len(files) == 0 {
+		return ""
+	}
+	f := files[len(files)-1]
+	if strings.HasPrefix(f, "/proc/") && strings.HasSuffix(f, "/exe") {
+		return "/usr/bin/python3\n"
+	}
+	abs := s.ResolvePath(f)
+	if content, ok := catFile(abs, s); ok {
+		_ = content
+		return abs + "\n"
+	}
+	s.LastExit = 1
+	return "readlink: " + f + ": No such file or directory\n"
+}
+
+func pidofOutput(args []string) string {
+	for _, a := range nonFlagArgs(args) {
+		switch a {
+		case "cache", "redis", "nginx", "docker", "containerd":
+			return "1234\n"
+		}
+	}
+	return ""
 }
 
 func prettyName(p Persona) string {

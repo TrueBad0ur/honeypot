@@ -144,7 +144,7 @@ func TestTelnetHandler(t *testing.T) {
 	_, _ = conn.Write([]byte("root\r\n"))
 	_, _ = rd.ReadString(':')
 	_, _ = conn.Write([]byte("secret\r\n"))
-	_, _ = conn.Write([]byte("id\r\nexit\r\n"))
+	_, _ = conn.Write([]byte("enable\r\n/bin/busybox cat /bin/ls|more\r\n\x03dd bs=52 count=1 if=/bin/ls\r\nid\r\nexit\r\n"))
 	var out strings.Builder
 	var mu sync.Mutex
 	done := make(chan struct{})
@@ -169,17 +169,29 @@ func TestTelnetHandler(t *testing.T) {
 		// Err from handler closing connection should arrive once credentials + exit processed.
 	}
 	evs := readEvents(t, dir, "telnet")
-	var sawAuth, sawCmd bool
+	var sawAuth, sawCmd, sawEnable, sawCat, sawDD, sawErr bool
 	for _, ev := range evs {
 		if ev.Method == "password" && ev.Path == "root" && ev.Body == "secret" {
 			sawAuth = true
 		}
-		if ev.Method == "command" && ev.Path == "id" && ev.Response != "" {
-			sawCmd = true
+		if ev.Method == "command" {
+			if strings.Contains(ev.Response, "command not found") || strings.Contains(ev.Response, "No such file") {
+				sawErr = true
+			}
+			switch ev.Path {
+			case "id":
+				sawCmd = ev.Response != ""
+			case "enable":
+				sawEnable = ev.Response == ""
+			case "/bin/busybox cat /bin/ls|more":
+				sawCat = strings.HasPrefix(ev.Response, "\x7fELF")
+			case "dd bs=52 count=1 if=/bin/ls":
+				sawDD = strings.HasPrefix(ev.Response, "\x7fELF") && strings.Contains(ev.Response, "1+0 records out")
+			}
 		}
 	}
-	if !sawAuth || !sawCmd {
-		t.Fatalf("telnet events auth=%v cmd=%v events=%+v", sawAuth, sawCmd, evs)
+	if !sawAuth || !sawCmd || !sawEnable || !sawCat || !sawDD || sawErr {
+		t.Fatalf("telnet events auth=%v cmd=%v enable=%v cat=%v dd=%v err=%v", sawAuth, sawCmd, sawEnable, sawCat, sawDD, sawErr)
 	}
 }
 

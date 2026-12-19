@@ -81,12 +81,13 @@ func (s *Server) handleSCP(sess ssh.Session, raw string) {
 	target := ""
 	for i := 1; i < len(fields); i++ {
 		a := fields[i]
-		if a == "-t" {
-			sink = true
+		if strings.HasPrefix(a, "-") && a != "--" {
+			if strings.Contains(a[1:], "t") {
+				sink = true
+			}
+			continue
 		}
-		if !strings.HasPrefix(a, "-") {
-			target = a
-		}
+		target = strings.Trim(a, "\"'")
 	}
 	if !sink {
 		// Download direction: respond with a protocol error for the client.

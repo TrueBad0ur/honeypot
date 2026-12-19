@@ -444,6 +444,26 @@ func TestViewerFiltersStatsIPExportMeta(t *testing.T) {
 	}
 }
 
+func TestViewerSystemDisk(t *testing.T) {
+	logDir := t.TempDir()
+	log, err := servicelog.Open(logDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandler(t, log)
+	rec := authedGet(handler, "/api/system", "203.0.113.8:4444")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("system status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var info diskInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+		t.Fatalf("system json: %v body=%s", err, rec.Body.String())
+	}
+	if info.Path != logDir || info.Size == "" || info.Avail == "" || info.TotalBytes == 0 || info.UsePercent < 0 || info.UsePercent > 100 {
+		t.Fatalf("disk info = %+v", info)
+	}
+}
+
 func TestViewerAuthEventLogging(t *testing.T) {
 	logDir := t.TempDir()
 	log, err := servicelog.Open(logDir)

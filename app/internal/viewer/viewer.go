@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"ssh-honeypot/internal/servicelog"
@@ -70,6 +71,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("/api/ip", s.handleIP)
 	mux.HandleFunc("/api/export", s.handleExport)
 	mux.HandleFunc("/api/meta", s.handleMeta)
+	mux.HandleFunc("/api/system", s.handleSystem)
 	s.http = &http.Server{
 		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))),
 		Handler:           s.auth(mux),
@@ -358,6 +360,80 @@ func (s *Server) handleIP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, summary)
+}
+
+type diskInfo struct {
+	Path       string  `json:"path"`
+	Size       string  `json:"size"`
+	Used       string  `json:"used"`
+	Avail      string  `json:"avail"`
+	UsePercent float64 `json:"use_percent"`
+	TotalBytes uint64  `json:"total_bytes"`
+	UsedBytes  uint64  `json:"used_bytes"`
+	AvailBytes uint64  `json:"avail_bytes"`
+}
+
+func humanBytes(n uint64) string {
+	const unit = 1024
+	if n < unit {
+		return strconv.FormatUint(n, 10) + "B"
+	}
+	units := []string{"K", "M", "G", "T", "P"}
+	v := float64(n)
+	i := -1
+	for v >= unit && i < len(units)-1 {
+		v /= unit
+		i++
+	}
+	if v >= 10 {
+		return strconv.FormatFloat(v, 'f', 0, 64) + units[i]
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64) + units[i]
+}
+
+func (s *Server) diskInfo() (diskInfo, error) {
+	path := s.cfg.Log.Dir()
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return diskInfo{}, err
+	}
+	bsize := uint64(st.Bsize)
+	total := st.Blocks * bsize
+	free := st.Bfree * bsize
+	avail := st.Bavail * bsize
+	if free > total {
+		free = total
+	}
+	used := total - free
+	denom := used + avail
+	percent := 0.0
+	if denom > 0 {
+		percent = float64(used) / float64(denom) * 100
+	}
+	percent = float64(int(percent*10+0.5)) / 10
+	return diskInfo{
+		Path:       path,
+		Size:       humanBytes(total),
+		Used:       humanBytes(used),
+		Avail:      humanBytes(avail),
+		UsePercent: percent,
+		TotalBytes: total,
+		UsedBytes:  used,
+		AvailBytes: avail,
+	}, nil
+}
+
+func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	info, err := s.diskInfo()
+	if err != nil {
+		http.Error(w, "failed to read disk usage", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, info)
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {

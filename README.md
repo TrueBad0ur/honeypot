@@ -58,6 +58,7 @@ Features:
 - aggregate repeated events (`xN` badge + first/last seen) while keeping raw logs intact
 - pagination (`Load More`), live refresh mode (5s)
 - charts/stats: totals, per-service, per-country, per-day, artifact types, top IPs
+- disk usage card: free space, total/used and percent for the logs filesystem (`df -h` style)
 - click an IP for a cross-service dossier (country/ASN/org, first/last, per-service counts, usernames, unique artifacts, recent events)
 - expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint
 - export matching events to JSON or CSV

@@ -73,6 +73,37 @@ func TestEmulateCommand(t *testing.T) {
 	if got := EmulateCommand("echo AAAA | wc -c", "bot", "box", p); got != "5\n" {
 		t.Errorf("wc = %q", got)
 	}
+	if got := EmulateCommand("cat /bin/ls", "bot", "box", p); !strings.HasPrefix(got, "\x7fELF") || strings.Contains(got, "No such file") {
+		t.Errorf("cat /bin/ls = %q", got)
+	}
+	if got := EmulateCommand("file /bin/ls", "bot", "box", p); !strings.Contains(got, "ELF 64-bit") {
+		t.Errorf("file /bin/ls = %q", got)
+	}
+	if got := EmulateCommand("dd bs=52 count=1 if=/bin/ls", "bot", "box", p); !strings.HasPrefix(got, "\x7fELF") || !strings.Contains(got, "1+0 records out") {
+		t.Errorf("dd /bin/ls = %q", got)
+	}
+	if got := EmulateCommand(`hexdump -e '16/1 "%c"' -n 52 /bin/ls`, "bot", "box", p); len(got) != 52 || !strings.HasPrefix(got, "\x7fELF") {
+		t.Errorf("hexdump = len %d %q", len(got), got)
+	}
+	if got := EmulateCommand("/bin/busybox wget", "bot", "box", p); strings.Contains(got, "command not found") || !strings.Contains(got, "missing URL") {
+		t.Errorf("busybox wget no url = %q", got)
+	}
+	if got := EmulateCommand("cat /bin/ls|more", "bot", "box", p); !strings.HasPrefix(got, "\x7fELF") {
+		t.Errorf("cat more = %q", got)
+	}
+	if got := EmulateCommand("readlink -f /proc/1234/exe", "bot", "box", p); got != "/usr/bin/python3\n" {
+		t.Errorf("readlink = %q", got)
+	}
+	if got := EmulateCommand("pidof cache", "bot", "box", p); got != "1234\n" {
+		t.Errorf("pidof = %q", got)
+	}
+	longCleanup := `crontab -r ; rm -rf /tmp/* ; ps aux | awk '$3 > 40.0 {print $2}' | while read pid; do readlink -f /proc/$pid/exe 2>/dev/null | xargs rm -f 2>/dev/null; kill -9 $pid 2>/dev/null; done`
+	if got := EmulateCommand(longCleanup, "bot", "box", p); strings.Contains(got, "command not found") || strings.Contains(got, "No such file") {
+		t.Errorf("cleanup command = %q", got)
+	}
+	if got := EmulateCommand("dd bs=52 count=1 if=/bin/ls || /bin/busybox cat /bin/ls || while read i; do printf $i; done < /bin/ls", "bot", "box", p); strings.Contains(got, "command not found") || !strings.HasPrefix(got, "\x7fELF") {
+		t.Errorf("dd fallback chain = %q", got)
+	}
 }
 
 func TestSessionVirtualFSAndState(t *testing.T) {
@@ -91,9 +122,27 @@ func TestSessionVirtualFSAndState(t *testing.T) {
 		{"echo ok 2>/dev/null", "ok\n"},
 		{"echo ok 2>&1", "ok\n"},
 		{"echo ok 1>/tmp/out 2>/dev/null; cat /tmp/out", "ok\n"},
+		{"while true; do echo loop; sleep 1; done", "loop\n"},
+		{"while false; do echo no; done", ""},
+		{"if test -d /tmp; then echo yes; else echo no; fi", "yes\n"},
+		{"if test -f /tmp/nope; then echo yes; else echo no; fi", "no\n"},
+		{"for i in 1 2 3; do echo $i; done", "1\n"},
+		{"echo ok || while read i; do echo no; done", "ok\n"},
+		{"start", ""},
+		{"config terminal", ""},
+		{"su", ""},
 		{"echo aGVsbG8= | base64 -d > /tmp/dec; cat /tmp/dec", "hello"},
 		{"cp /tmp/dec /tmp/copy; rm /tmp/dec; ls /tmp | grep copy", "copy\n"},
 		{"echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyMockKeyMockKeyMockKeyMockKeyMockKeyMockKey op@x' >> ~/.ssh/authorized_keys; cat ~/.ssh/authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyMockKeyMockKeyMockKeyMockKeyMockKeyMockKey op@x\n"},
+	}
+	if got := s.Emulate("dd if=/dev/zero of=/tmp/dd bs=1K count=4"); !strings.Contains(got, "4+0 records out") {
+		t.Fatalf("dd create = %q", got)
+	}
+	if got := s.Emulate("test -f /tmp/dd && echo dd-ok"); got != "dd-ok\n" {
+		t.Fatalf("dd file = %q", got)
+	}
+	if got := s.Emulate(">/var/run/.x && test -f /var/run/.x && echo empty-ok"); got != "empty-ok\n" {
+		t.Fatalf("empty redirect file = %q", got)
 	}
 	for _, st := range steps {
 		if got := s.Emulate(st.line); got != st.want {

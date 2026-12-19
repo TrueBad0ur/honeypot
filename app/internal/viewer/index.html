@@ -36,6 +36,7 @@
   .card { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
   .card-label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
   .card-value { font-size:20px; font-weight:700; margin-top:2px; }
+  .card-sub { font-size:11px; color:var(--muted); margin-top:3px; }
   .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; padding-bottom:12px; }
   .chart { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; min-width:0; }
   .chart-body { max-height:260px; overflow:auto; }
@@ -156,6 +157,7 @@
     <div class="card"><div class="card-label">Services</div><div class="card-value" id="stat-services">—</div></div>
     <div class="card"><div class="card-label">Countries</div><div class="card-value" id="stat-countries">—</div></div>
     <div class="card"><div class="card-label">Artifact types</div><div class="card-value" id="stat-artifacts">—</div></div>
+    <div class="card"><div class="card-label">Disk free</div><div class="card-value" id="stat-disk-free">—</div><div class="card-sub" id="stat-disk-detail"></div></div>
   </div>
   <div class="charts">
     <div class="chart"><h3>By service</h3><div class="chart-body" id="chart-service"></div></div>
@@ -632,6 +634,20 @@ function renderStats(data) {
   renderBars($('chart-ips'), ips, { presorted: true });
 }
 
+async function loadSystem() {
+  try {
+    const res = await fetch('/api/system', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    $('stat-disk-free').textContent = data.avail || '—';
+    $('stat-disk-detail').textContent = 'of ' + (data.size || '?') + ' · ' + (data.used || '?') + ' used · ' + (Number(data.use_percent) || 0).toFixed(1) + '%';
+    $('stat-disk-detail').title = data.path || '';
+  } catch (err) {
+    $('stat-disk-free').textContent = '—';
+    $('stat-disk-detail').textContent = err && err.message ? err.message : 'error';
+  }
+}
+
 function renderStatsError(message) {
   ['stat-total', 'stat-services', 'stat-countries', 'stat-artifacts'].forEach(id => { $(id).textContent = '—'; });
   ['chart-service', 'chart-country', 'chart-day', 'chart-artifact', 'chart-ips'].forEach(id => {
@@ -917,6 +933,8 @@ $('f-live').addEventListener('change', () => {
 
 updateExportLinks();
 loadMeta();
+loadSystem();
+setInterval(loadSystem, 30000);
 applyFilters();
 </script>
 </body>
