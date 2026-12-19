@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func splitPipes(s string) []string {
@@ -221,6 +222,168 @@ func stripRedirects(seg string) (string, string, bool, bool) {
 	return strings.TrimSpace(b.String()), outPath, appendOut, discard
 }
 
+// stripInputRedirect extracts a single `< file` input redirect outside quotes.
+func stripInputRedirect(seg string) (string, string) {
+	inSingle, inDouble := false, false
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(seg) {
+				i++
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '\\':
+			i++
+		case '<':
+			if i+1 < len(seg) && (seg[i+1] == '<' || seg[i+1] == '&' || seg[i+1] == '>') {
+				continue
+			}
+			j := i + 1
+			for j < len(seg) && (seg[j] == ' ' || seg[j] == '\t') {
+				j++
+			}
+			var target strings.Builder
+			q := byte(0)
+			for j < len(seg) {
+				ch := seg[j]
+				if q != 0 {
+					if ch == q {
+						q = 0
+					} else if ch == '\\' && q == '"' && j+1 < len(seg) {
+						j++
+						target.WriteByte(seg[j])
+					} else {
+						target.WriteByte(ch)
+					}
+					j++
+					continue
+				}
+				if ch == '\'' || ch == '"' {
+					q = ch
+					j++
+					continue
+				}
+				if ch == '\\' && j+1 < len(seg) {
+					j++
+					target.WriteByte(seg[j])
+					j++
+					continue
+				}
+				if ch == ' ' || ch == '\t' || ch == ';' || ch == '|' {
+					break
+				}
+				target.WriteByte(ch)
+				j++
+			}
+			clean := strings.TrimSpace(seg[:i] + " " + seg[j:])
+			return clean, target.String()
+		}
+	}
+	return seg, ""
+}
+
+func (s *Session) emulateWithStdin(seg, input string, depth int) string {
+	args := splitArgs(seg)
+	if len(args) == 0 {
+		return input
+	}
+	cmd := baseCmd(args[0])
+	if cmd == "busybox" && len(args) > 1 {
+		cmd = baseCmd(args[1])
+		args = args[1:]
+	}
+	switch cmd {
+	case "cat":
+		return input
+	case "wc":
+		return applyWc(input, args)
+	case "grep", "egrep", "fgrep":
+		return applyGrep(input, args)
+	case "awk", "gawk", "mawk":
+		return applyAwk(input, args)
+	case "head":
+		return applyHeadTail(input, args, true)
+	case "tail":
+		return applyHeadTail(input, args, false)
+	case "cut":
+		return applyCut(input, args)
+	case "tr":
+		return applyTr(input, args)
+	case "sort":
+		return applySort(input, args)
+	case "uniq":
+		return applyUniq(input, args)
+	case "base64":
+		return applyBase64(input, args)
+	case "sed":
+		return applySed(input, args)
+	case "sh", "bash", "dash", "zsh":
+		if depth >= 3 || isBinaryData(input) {
+			return ""
+		}
+		return s.emulateDepth(input, depth+1)
+	}
+	return s.emulateSingle(seg, depth)
+}
+
+func wcFileOutput(input string, args []string, name string) string {
+	lines := strings.Count(input, "\n")
+	if input != "" && !strings.HasSuffix(input, "\n") {
+		lines++
+	}
+	words := len(strings.Fields(input))
+	switch {
+	case hasFlag(args, "l"):
+		return fmt.Sprintf("%d %s\n", lines, name)
+	case hasFlag(args, "w"):
+		return fmt.Sprintf("%d %s\n", words, name)
+	case hasFlag(args, "c"):
+		return fmt.Sprintf("%d %s\n", len(input), name)
+	default:
+		return fmt.Sprintf("%d %d %d %s\n", lines, words, len(input), name)
+	}
+}
+
+func dateOutput(args []string) string {
+	now := time.Now().UTC()
+	if len(args) > 0 && strings.HasPrefix(args[0], "+") {
+		weekday := int(now.Weekday())
+		if weekday == 0 {
+			weekday = 7
+		}
+		r := strings.NewReplacer(
+			"%s", strconv.FormatInt(now.Unix(), 10),
+			"%Y", now.Format("2006"),
+			"%m", now.Format("01"),
+			"%d", now.Format("02"),
+			"%H", now.Format("15"),
+			"%M", now.Format("04"),
+			"%S", now.Format("05"),
+			"%F", now.Format("2006-01-02"),
+			"%T", now.Format("15:04:05"),
+			"%a", now.Format("Mon"),
+			"%b", now.Format("Jan"),
+			"%u", strconv.Itoa(weekday),
+		)
+		return r.Replace(args[0][1:]) + "\n"
+	}
+	return now.Format("Mon Jan _2 15:04:05 UTC 2006") + "\n"
+}
+
 // EmulateCommand returns fake OS output for bot commands (stateless helper).
 func EmulateCommand(line, username, hostname string, p Persona) string {
 	return NewSession(username, hostname, p).Emulate(line)
@@ -384,6 +547,7 @@ func (s *Session) emulatePipeline(seg string, depth int) string {
 	parts := splitPipes(seg)
 	if len(parts) == 1 {
 		clean, outPath, appendOut, discard := stripRedirects(seg)
+		clean, inPath := stripInputRedirect(clean)
 		if clean == "" {
 			if outPath != "" {
 				s.WriteFile(outPath, "", appendOut)
@@ -391,7 +555,19 @@ func (s *Session) emulatePipeline(seg string, depth int) string {
 			}
 			return ""
 		}
-		out := s.emulateCommandPart(clean, depth)
+		var out string
+		if inPath != "" {
+			if content, ok := catFile(s.ResolvePath(inPath), s); ok {
+				out = s.emulateWithStdin(clean, content, depth)
+			} else if content, ok := s.ReadFile(inPath); ok {
+				out = s.emulateWithStdin(clean, content, depth)
+			} else {
+				s.LastExit = 1
+				out = fmt.Sprintf("bash: %s: No such file or directory\n", inPath)
+			}
+		} else {
+			out = s.emulateCommandPart(clean, depth)
+		}
 		if outPath != "" {
 			s.WriteFile(outPath, out, appendOut)
 			return ""
@@ -800,7 +976,24 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	case "uname":
 		out.WriteString(unameOutput(rest, hostname, p))
 	case "uptime":
-		out.WriteString(" 12:34:56 up 2 days,  3:21,  1 user,  load average: 0.12, 0.08, 0.06\n")
+		if hasFlag(restArgs, "p") {
+			out.WriteString(prettyUptime(p.UptimeSeconds) + "\n")
+		} else {
+			out.WriteString(uptimeLine(p))
+		}
+	case "date":
+		out.WriteString(dateOutput(restArgs))
+	case "wc":
+		files := nonFlagArgs(restArgs)
+		for _, f := range files {
+			content, ok := catFile(s.ResolvePath(f), s)
+			if !ok {
+				s.LastExit = 1
+				out.WriteString("wc: " + f + ": No such file or directory\n")
+				continue
+			}
+			out.WriteString(wcFileOutput(content, restArgs, f))
+		}
 	case "lscpu":
 		out.WriteString(lscpuOutput(p))
 	case "lspci":
@@ -1161,6 +1354,48 @@ func homeDir(username string) string {
 
 const busyboxList = "BusyBox v1.36.1 (2024-01-15 12:00:00 UTC) multi-call binary.\n\nUsage: busybox [function [arguments]...]\n\nCurrently defined functions:\n\t[, [[, ash, awk, base64, bash, cat, chgrp, chmod, chown, cp, cut, date,\n\tdd, df, echo, egrep, env, find, free, grep, gunzip, gzip, head, hostname,\n\tid, ifconfig, ip, kill, ln, ls, mkdir, mount, mv, netstat, nproc, pidof,\n\tping, ps, pwd, rm, rmdir, sed, sh, sleep, sort, stat, strings, sync, tail,\n\ttar, tee, telnet, test, tftp, top, touch, tr, traceroute, true, udhcpc,\n\tumount, uname, uniq, uptime, vi, wc, wget, which, xargs\n"
 
+func uptimeLine(p Persona) string {
+	secs := int64(p.UptimeSeconds)
+	days := secs / 86400
+	if days < 1 {
+		hours := secs / 3600
+		rem := secs % 3600
+		return fmt.Sprintf(" %s up %d:%02d,  1 user,  load average: 0.12, 0.08, 0.06\n", time.Now().UTC().Format("15:04:05"), hours, rem/60)
+	}
+	rem := secs % 86400
+	return fmt.Sprintf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.12, 0.08, 0.06\n", time.Now().UTC().Format("15:04:05"), days, rem/3600, (rem%3600)/60)
+}
+
+func prettyUptime(seconds float64) string {
+	secs := int64(seconds)
+	units := []struct {
+		name string
+		sec  int64
+	}{
+		{"year", 31536000},
+		{"month", 2592000},
+		{"week", 604800},
+		{"day", 86400},
+		{"hour", 3600},
+		{"minute", 60},
+	}
+	var parts []string
+	for _, u := range units {
+		if n := secs / u.sec; n > 0 {
+			name := u.name
+			if n != 1 {
+				name += "s"
+			}
+			parts = append(parts, fmt.Sprintf("%d %s", n, name))
+			secs %= u.sec
+		}
+	}
+	if len(parts) == 0 {
+		return "up 0 minutes"
+	}
+	return "up " + strings.Join(parts, ", ")
+}
+
 func echoFor(seg string, args []string, hostname string, p Persona) string {
 	switch {
 	case strings.Contains(seg, "UNAME:"):
@@ -1174,11 +1409,8 @@ func echoFor(seg string, args []string, hostname string, p Persona) string {
 	case strings.Contains(seg, "CPU_MODEL:"):
 		return "CPU_MODEL: " + p.CPUModel + "\n"
 	case strings.Contains(seg, "GPU:"):
-		if p.GPUVendor == "nvidia" {
-			return "GPU: 01:00.0 VGA compatible controller: " + p.GPUModel + "\n"
-		}
-		if p.GPUVendor == "intel" {
-			return "GPU: 00:02.0 VGA compatible controller: " + p.GPUModel + "\n"
+		if p.GPUVendor != "" {
+			return "GPU: " + gpuLspciLine(p) + "\n"
 		}
 		return "GPU: \n"
 	case strings.Contains(seg, "CAT_HELP:"):
@@ -1545,7 +1777,8 @@ func lspciOutput(rest string, p Persona) string {
 	}
 	lines := []string{
 		"00:00.0 Host bridge: Intel Corporation 8th Gen Core Processor Host Bridge/DRAM Registers (rev 07)",
-		"00:02.0 VGA compatible controller: " + ifStr(p.GPUVendor != "", gpuModelOnly(p), "Intel Corporation UHD Graphics 630"),
+		gpuLspciLine(p),
+		"02:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Ellesmere [Radeon RX 580]",
 		"00:14.0 USB controller: Intel Corporation 200 Series/Z370 Chipset Family USB 3.0 xHCI Controller",
 		"00:16.0 Communication controller: Intel Corporation 200 Series PCH CSME HECI",
 		"00:17.0 SATA controller: Intel Corporation 200 Series PCH SATA controller [AHCI mode]",
@@ -1555,18 +1788,21 @@ func lspciOutput(rest string, p Persona) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-func ifStr(cond bool, a, b string) string {
-	if cond {
-		return a
+func gpuLspciLine(p Persona) string {
+	switch p.GPUVendor {
+	case "nvidia":
+		name := strings.TrimPrefix(p.GPUModel, "NVIDIA ")
+		if strings.Contains(p.GPUModel, "Tesla") {
+			return "01:00.0 3D controller: NVIDIA Corporation " + name + " (rev a1)"
+		}
+		return "01:00.0 VGA compatible controller: NVIDIA Corporation " + name + " (rev a1)"
+	case "amd":
+		return "01:00.0 VGA compatible controller: " + p.GPUModel
+	case "intel":
+		return "00:02.0 VGA compatible controller: " + p.GPUModel
+	default:
+		return "00:02.0 VGA compatible controller: Intel Corporation UHD Graphics 630"
 	}
-	return b
-}
-
-func gpuModelOnly(p Persona) string {
-	if p.GPUVendor == "nvidia" {
-		return "NVIDIA Corporation " + p.GPUModel + " (rev a1)"
-	}
-	return p.GPUModel
 }
 
 func nvidiaOutput(rest string, p Persona) string {
@@ -1582,7 +1818,11 @@ func nvidiaOutput(rest string, p Persona) string {
 	if strings.Contains(rest, "grep . -c") || (strings.Contains(rest, "Product Name") && strings.Contains(rest, "-c")) {
 		return "1\n"
 	}
-	return "==============NVSMI LOG==============\nTimestamp                           Sat Dec 19 01:00:00 2026\nDriver Version: 535.129.03       CUDA Version: 12.2\nAttached GPUs                       : 1\nGPU 00000000:01:00.0\n    Product Name                    : " + p.GPUModel + "\n    Product Brand                   : GeForce\n    Display Mode                    : Disabled\n    Temperature                     : 42 C\n    Power Draw                      : 34.20 W\n    Memory Usage                    : 512MiB / 8192MiB\n    Utilization                     : GPU 0 %, Memory 2 %\n"
+	brand := "GeForce"
+	if strings.Contains(p.GPUModel, "Tesla") {
+		brand = "Tesla"
+	}
+	return "==============NVSMI LOG==============\nTimestamp                           Sat Dec 19 01:00:00 2026\nDriver Version: 535.129.03       CUDA Version: 12.2\nAttached GPUs                       : 1\nGPU 00000000:01:00.0\n    Product Name                    : " + p.GPUModel + "\n    Product Brand                   : " + brand + "\n    Display Mode                    : Disabled\n    Temperature                     : 42 C\n    Power Draw                      : 34.20 W\n    Memory Usage                    : 512MiB / 8192MiB\n    Utilization                     : GPU 0 %, Memory 2 %\n"
 }
 
 func isBinaryData(data string) bool {
@@ -2114,13 +2354,6 @@ func distroID(p Persona) string {
 	return "linux"
 }
 
-func gpuLspciLine(p Persona) string {
-	if p.GPUVendor == "nvidia" {
-		return "01:00.0 VGA compatible controller: NVIDIA Corporation " + strings.TrimPrefix(strings.TrimPrefix(p.GPUModel, "NVIDIA "), "GeForce ") + " (rev a1)"
-	}
-	return "00:02.0 VGA compatible controller: " + p.GPUModel
-}
-
 func lsOutput(args []string, s *Session) string {
 	paths := nonFlagArgs(args)
 	path := s.Cwd
@@ -2287,6 +2520,9 @@ func applyGrep(input string, args []string) string {
 }
 
 func applyAwk(input string, args []string) string {
+	if input == "" {
+		return ""
+	}
 	delim := ""
 	var script string
 	for i := 1; i < len(args); i++ {

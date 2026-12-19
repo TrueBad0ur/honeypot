@@ -99,3 +99,35 @@ func TestStoreBlocksPrivateTargets(t *testing.T) {
 		t.Fatal("downloaded file scheme")
 	}
 }
+
+func TestStoreCachedFailureAndTempCleanup(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "missing", http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	logsDir := t.TempDir()
+	base := filepath.Join(logsDir, "files")
+	ipDir := filepath.Join(base, "203.0.113.7")
+	if err := os.MkdirAll(ipDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ipDir, "i"), []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(ipDir, ".download-123")
+	if err := os.WriteFile(stale, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := newStore(base, true)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale temp file not cleaned: %v", err)
+	}
+	url := srv.URL + "/i"
+	if _, err := store.Fetch("203.0.113.7", url, "i", "wget"); err == nil {
+		t.Fatal("expected first fetch error")
+	}
+	if _, err := store.Fetch("203.0.113.7", url, "i", "wget"); err == nil {
+		t.Fatal("expected cached fetch error")
+	}
+}

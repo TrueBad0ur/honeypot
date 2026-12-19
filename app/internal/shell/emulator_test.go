@@ -55,8 +55,12 @@ func TestEmulateCommand(t *testing.T) {
 	if got := EmulateCommand("nvidia-smi -q | grep 'Product Name' | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9,$10,$11}'", "bot", "box", nvidia); !strings.Contains(got, "GTX 1080") {
 		t.Errorf("nvidia pipeline = %q", got)
 	}
-	if got := EmulateCommand("nvidia-smi", "bot", "box", p); !strings.Contains(got, "command not found") {
-		t.Errorf("nvidia-smi on intel = %q", got)
+	if got := EmulateCommand("nvidia-smi", "bot", "box", p); !strings.Contains(got, "Product Name") || strings.Contains(got, "command not found") {
+		t.Errorf("nvidia-smi on gpu persona = %q", got)
+	}
+	noGPU := Persona{Name: "nogpu"}
+	if got := EmulateCommand("nvidia-smi", "bot", "box", noGPU); !strings.Contains(got, "command not found") {
+		t.Errorf("nvidia-smi on no-gpu persona = %q", got)
 	}
 	if got := EmulateCommand("lspci | egrep VGA", "bot", "box", p); !strings.Contains(got, "VGA compatible controller") {
 		t.Errorf("lspci grep = %q", got)
@@ -111,11 +115,37 @@ func TestEmulateCommand(t *testing.T) {
 	if got := EmulateCommand(`lscpu | egrep "Model name:" | cut -d ' ' -f 14-`, "bot", "box", p); !strings.Contains(got, p.CPUModel) || strings.TrimSpace(got) == "Model" {
 		t.Errorf("lscpu cut = %q", got)
 	}
-	if got := EmulateCommand(`nvidia-smi -q | grep "Product Name" | wc -l | head -c 1`, "bot", "box", p); got != "0" {
+	if got := EmulateCommand(`nvidia-smi -q | grep "Product Name" | wc -l | head -c 1`, "bot", "box", noGPU); got != "0" {
 		t.Errorf("nvidia non-gpu check = %q", got)
 	}
 	if got := EmulateCommand(`nvidia-smi -q | grep "Product Name"`, "bot", "box", nvidia); !strings.Contains(got, "Product Name") || !strings.Contains(got, "GTX 1080") {
 		t.Errorf("nvidia product name = %q", got)
+	}
+	if got := EmulateCommand(`lspci | egrep VGA | grep Radeon | wc -l | head -c 1`, "bot", "box", p); got != "1" {
+		t.Errorf("radeon detection = %q", got)
+	}
+	if got := EmulateCommand(`lspci | egrep VGA | grep -c NVIDIA`, "bot", "box", nvidia); strings.TrimSpace(got) != "1" {
+		t.Errorf("nvidia lspci detection = %q", got)
+	}
+	if got := EmulateCommand(`lspci | egrep VGA && lspci | grep 3D`, "bot", "box", nvidia); !strings.Contains(got, "NVIDIA Corporation GeForce GTX 1080") || strings.Contains(got, "NVIDIA Corporation NVIDIA") {
+		t.Errorf("nvidia lspci line = %q", got)
+	}
+	if got := EmulateCommand("uptime", "bot", "box", p); !strings.Contains(got, "up 1428 days") || strings.Contains(got, "2 days") {
+		t.Errorf("uptime = %q", got)
+	}
+	if got := EmulateCommand("uptime -p", "bot", "box", p); !strings.HasPrefix(got, "up 3 years") {
+		t.Errorf("uptime -p = %q", got)
+	}
+	if got := EmulateCommand("wc -l < /etc/passwd", "bot", "box", p); got == "" || strings.Contains(got, "command not found") {
+		t.Errorf("wc stdin redirect = %q", got)
+	} else if n := strings.TrimSpace(got); n == "" || n[0] < '1' || n[0] > '9' {
+		t.Errorf("wc stdin count = %q", got)
+	}
+	if got := EmulateCommand("wc -l /etc/passwd", "bot", "box", p); !strings.Contains(got, "/etc/passwd") || strings.Contains(got, "command not found") {
+		t.Errorf("wc file = %q", got)
+	}
+	if got := EmulateCommand("date +%s", "bot", "box", p); len(strings.TrimSpace(got)) < 10 || got[0] < '1' || got[0] > '9' {
+		t.Errorf("date +%%s = %q", got)
 	}
 }
 

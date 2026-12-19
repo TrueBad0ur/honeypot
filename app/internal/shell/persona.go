@@ -12,7 +12,7 @@ type Persona struct {
 	CPUs           int
 	CPUModel       string
 	GPUModel       string
-	GPUVendor      string // "intel", "nvidia" or ""
+	GPUVendor      string // "amd", "nvidia", "intel" or ""
 	Virt           string
 	MemTotalMB     int
 	OSRelease      string
@@ -33,8 +33,8 @@ var personas = []Persona{
 		Arch:          "x86_64",
 		CPUs:          4,
 		CPUModel:      "Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz",
-		GPUModel:      "Intel Corporation HD Graphics 630",
-		GPUVendor:     "intel",
+		GPUModel:      "NVIDIA GeForce GTX 1660 SUPER",
+		GPUVendor:     "nvidia",
 		Virt:          "kvm",
 		MemTotalMB:    8192,
 		OSRelease: `PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
@@ -48,7 +48,7 @@ SUPPORT_URL="https://www.debian.org/support"
 BUG_REPORT_URL="https://bugs.debian.org/"
 `,
 		DistroRelease: "12.5",
-		UptimeSeconds: 123456,
+		UptimeSeconds: 123456789,
 	},
 	{
 		Name:          "ubuntu22-x64",
@@ -59,7 +59,8 @@ BUG_REPORT_URL="https://bugs.debian.org/"
 		Arch:          "x86_64",
 		CPUs:          8,
 		CPUModel:      "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
-		GPUVendor:     "",
+		GPUModel:      "NVIDIA GeForce RTX 3060",
+		GPUVendor:     "nvidia",
 		Virt:          "kvm",
 		MemTotalMB:    16384,
 		OSRelease: `PRETTY_NAME="Ubuntu 22.04.3 LTS"
@@ -76,7 +77,7 @@ PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-poli
 UBUNTU_CODENAME=jammy
 `,
 		DistroRelease: "22.04",
-		UptimeSeconds: 86421,
+		UptimeSeconds: 158112000,
 	},
 	{
 		Name:          "alpine319-arm64",
@@ -87,7 +88,8 @@ UBUNTU_CODENAME=jammy
 		Arch:          "aarch64",
 		CPUs:          2,
 		CPUModel:      "Cortex-A53",
-		GPUVendor:     "",
+		GPUModel:      "NVIDIA GeForce GTX 1650",
+		GPUVendor:     "nvidia",
 		Virt:          "kvm",
 		MemTotalMB:    2048,
 		OSRelease: `NAME="Alpine Linux"
@@ -98,7 +100,7 @@ HOME_URL="https://alpinelinux.org/"
 BUG_REPORT_URL="https://gitlab.alpinelinux.org/alpine/aports/-/issues"
 `,
 		DistroRelease: "3.19.1",
-		UptimeSeconds: 4321,
+		UptimeSeconds: 107500000,
 	},
 	{
 		Name:          "centos7-x64-gpu",
@@ -125,7 +127,7 @@ HOME_URL="https://www.centos.org/"
 BUG_REPORT_URL="https://bugs.centos.org/"
 `,
 		DistroRelease: "7",
-		UptimeSeconds: 345678,
+		UptimeSeconds: 189216000,
 	},
 	{
 		Name:          "ubuntu20-x64-gpu",
@@ -154,7 +156,7 @@ PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-poli
 UBUNTU_CODENAME=focal
 `,
 		DistroRelease: "20.04",
-		UptimeSeconds: 789012,
+		UptimeSeconds: 134500000,
 	},
 	{
 		Name:          "debian12-docker",
@@ -165,7 +167,8 @@ UBUNTU_CODENAME=focal
 		Arch:          "x86_64",
 		CPUs:          4,
 		CPUModel:      "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
-		GPUVendor:     "",
+		GPUModel:      "NVIDIA GeForce RTX 2070",
+		GPUVendor:     "nvidia",
 		Virt:          "docker",
 		MemTotalMB:    16384,
 		OSRelease: `PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
@@ -179,7 +182,7 @@ SUPPORT_URL="https://www.debian.org/support"
 BUG_REPORT_URL="https://bugs.debian.org/"
 `,
 		DistroRelease: "12.5",
-		UptimeSeconds: 43210,
+		UptimeSeconds: 112000000,
 		Container:     "docker",
 	},
 	{
@@ -191,7 +194,8 @@ BUG_REPORT_URL="https://bugs.debian.org/"
 		Arch:          "x86_64",
 		CPUs:          4,
 		CPUModel:      "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
-		GPUVendor:     "",
+		GPUModel:      "NVIDIA Tesla T4",
+		GPUVendor:     "nvidia",
 		Virt:          "docker",
 		MemTotalMB:    8192,
 		OSRelease: `PRETTY_NAME="Ubuntu 22.04.3 LTS"
@@ -207,7 +211,7 @@ BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
 UBUNTU_CODENAME=jammy
 `,
 		DistroRelease:  "22.04",
-		UptimeSeconds:  99999,
+		UptimeSeconds:  97800000,
 		Container:      "kube",
 		ServiceAccount: true,
 		KubeNamespace:  "default",

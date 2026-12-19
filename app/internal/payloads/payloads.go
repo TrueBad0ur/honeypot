@@ -77,8 +77,31 @@ func ForDir(logsDir string) *Store {
 	return s
 }
 
+func cleanupTempFiles(baseDir string) {
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(baseDir, e.Name())
+		names, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, n := range names {
+			if strings.HasPrefix(n.Name(), ".download-") || strings.HasPrefix(n.Name(), ".copy-") {
+				_ = os.Remove(filepath.Join(dir, n.Name()))
+			}
+		}
+	}
+}
+
 func newStore(baseDir string, allowPrivate bool) *Store {
 	_ = os.MkdirAll(baseDir, 0o700)
+	cleanupTempFiles(baseDir)
 	s := &Store{
 		baseDir:      baseDir,
 		allowPrivate: allowPrivate,
@@ -233,12 +256,12 @@ func urlBase(rawURL string) string {
 	return "download.bin"
 }
 
-func (s *Store) lookupCache(key string, now time.Time) (Result, string, bool) {
+func (s *Store) lookupCache(key string, now time.Time) (Result, string, error, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.cache[key]
 	if !ok {
-		return Result{}, "", false
+		return Result{}, "", nil, false
 	}
 	ttl := successCacheTTL
 	if entry.err != nil {
@@ -246,16 +269,16 @@ func (s *Store) lookupCache(key string, now time.Time) (Result, string, bool) {
 	}
 	if now.Sub(entry.time) >= ttl {
 		delete(s.cache, key)
-		return Result{}, "", false
+		return Result{}, "", nil, false
 	}
 	if entry.err != nil {
-		return Result{}, "", true
+		return Result{}, "", entry.err, true
 	}
 	if _, err := os.Stat(entry.sourcePath); err != nil {
 		delete(s.cache, key)
-		return Result{}, "", false
+		return Result{}, "", nil, false
 	}
-	return entry.res, entry.sourcePath, true
+	return entry.res, entry.sourcePath, nil, true
 }
 
 func (s *Store) putCache(key string, entry cacheEntry) {
@@ -287,7 +310,10 @@ func (s *Store) Fetch(remoteIP, rawURL, suggestedName, source string) (Result, e
 	parsed.RawFragment = ""
 	key := parsed.String()
 	now := time.Now()
-	if res, sourcePath, ok := s.lookupCache(key, now); ok {
+	if res, sourcePath, cachedErr, ok := s.lookupCache(key, now); ok {
+		if cachedErr != nil {
+			return Result{}, cachedErr
+		}
 		return s.materialize(key, remoteIP, suggestedName, source, res, sourcePath)
 	}
 
@@ -297,7 +323,10 @@ func (s *Store) Fetch(remoteIP, rawURL, suggestedName, source string) (Result, e
 	case <-time.After(acquireTimeout):
 		return Result{}, errors.New("download concurrency limit")
 	}
-	if res, sourcePath, ok := s.lookupCache(key, time.Now()); ok {
+	if res, sourcePath, cachedErr, ok := s.lookupCache(key, time.Now()); ok {
+		if cachedErr != nil {
+			return Result{}, cachedErr
+		}
 		return s.materialize(key, remoteIP, suggestedName, source, res, sourcePath)
 	}
 
@@ -489,7 +518,11 @@ func (s *Store) materialize(key, remoteIP, suggestedName, source string, cached 
 		if fi, _ := os.Stat(target); fi != nil && fi.Size() == cached.Size {
 			// Same cached URL and same size in this IP folder: keep existing file.
 		} else {
-			target = filepath.Join(ipDir, name+"_"+cached.SHA256[:12])
+			suffix := "cached"
+			if len(cached.SHA256) >= 12 {
+				suffix = cached.SHA256[:12]
+			}
+			target = filepath.Join(ipDir, name+"_"+suffix)
 			if _, err := os.Stat(target); err != nil {
 				created = true
 			}

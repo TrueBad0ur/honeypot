@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	pathpkg "path"
 	"strings"
 	"time"
 
@@ -26,6 +27,81 @@ const jupyterContentsDirJSON = `{"type":"directory","name":"","path":"","content
 const jupyterNotebookContentJSON = `{"nbformat":4,"nbformat_minor":5,"metadata":{"kernelspec":{"name":"python3","display_name":"Python 3 (ipykernel)","language":"python"},"language_info":{"name":"python"}},"cells":[{"cell_type":"code","metadata":{},"execution_count":1,"source":["import os\n","API_KEY = os.environ.get('API_KEY', 'sk-simulated-secret')\n","print(API_KEY)\n"],"outputs":[{"output_type":"stream","name":"stdout","text":["sk-simulated-secret\n"]}]}]}`
 
 const jupyterMetrics = "# HELP jupyter_server_http_request_duration_seconds Duration of HTTP requests.\n# TYPE jupyter_server_http_request_duration_seconds summary\njupyter_server_http_request_duration_seconds_count{method=\"GET\",status=\"200\"} 12\n# HELP jupyter_server_kernel_count Number of running kernels.\n# TYPE jupyter_server_kernel_count gauge\njupyter_server_kernel_count{status=\"idle\"} 1\n"
+
+var jupyterFakeFiles = map[string]string{
+	"/etc/passwd": "root:x:0:0:root:/root:/bin/bash\n" +
+		"daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" +
+		"bin:x:2:2:bin:/bin:/usr/sbin/nologin\n" +
+		"sys:x:3:3:sys:/dev:/usr/sbin/nologin\n" +
+		"sync:x:4:65534:sync:/bin:/bin/sync\n" +
+		"games:x:5:60:games:/usr/games:/usr/sbin/nologin\n" +
+		"man:x:6:12:man:/var/cache/man:/usr/sbin/nologin\n" +
+		"lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\n" +
+		"mail:x:8:8:mail:/var/mail:/usr/sbin/nologin\n" +
+		"www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\n" +
+		"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n" +
+		"jovyan:x:1000:1000:jovyan:/home/jovyan:/bin/bash\n",
+	"/etc/shadow": "root:$6$simulatedSalt$V0xY9K3aS0mE8pQ2zL7nW4rT6yU1iO5bC2dF3gH4jK5lM6nO7pQ8rS9tU0vW1xY2zA3bC4dE5fG6hI7jK8lM9nO0pQ:19600:0:99999:7:::\n" +
+		"www-data:*:19600:0:99999:7:::\n" +
+		"jovyan:$6$simulatedSalt$Q3w5E7r9T1y3U5iO7p9A1s3D5f7G9h1J3k5L7z9X1c3V5b7N9m1Q3w5E7r9T1y3U5iO7p9A1s3D5f7G9h1J:19600:0:99999:7:::\n",
+	"/etc/hostname":              "ml-data-01\n",
+	"/etc/hosts":                 "127.0.0.1 localhost\n127.0.1.1 ml-data-01\n::1 localhost ip6-localhost ip6-loopback\n",
+	"/etc/os-release":            "PRETTY_NAME=\"Ubuntu 22.04.3 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nVERSION=\"22.04.3 LTS (Jammy Jellyfish)\"\nVERSION_CODENAME=jammy\nID=ubuntu\nID_LIKE=debian\n",
+	"/proc/version":              "Linux version 5.15.0-91-generic (buildd@lcy02-amd64-061) (gcc (Ubuntu 11.4.0-1ubuntu1~22.04) 11.4.0, GNU ld (GNU Binutils for Ubuntu) 2.38) #101-Ubuntu SMP Tue Nov 14 13:30:08 UTC 2023\n",
+	"/proc/self/environ":         "HOME=/root\x00USER=root\x00PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\x00LANG=C.UTF-8\x00JUPYTER_TOKEN=simulated-token-7f3a9c2e\x00NLSPATH=/usr/local/share/nls\n",
+	"/root/.bash_history":        "jupyter notebook --ip=0.0.0.0 --port=8888 --no-browser\njupyter lab --generate-config\nls -la /home/jovyan/work\nnvidia-smi\ndf -h\n",
+	"/home/jovyan/.bash_history": "pip install torch torchvision transformers\nnvidia-smi\nls -la work/\njupyter lab\n",
+	"/root/.ssh/id_rsa": "-----BEGIN OPENSSH PRIVATE KEY-----\n" +
+		"b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n" +
+		"QyNTUxOQAAACBzaW11bGF0ZWQta2V5LWZvci1ob25leXBvdC1vbmx5LTAxMjM0NTY3ODkA\n" +
+		"AAJCBq5n2vJrK8mQxT3rW9yL1pE6cV0fG8hJ2kM5nQ7sA3bD9eF1gH4iK6lM8oP0qR2sT\n" +
+		"-----END OPENSSH PRIVATE KEY-----\n",
+	"/root/.ssh/authorized_keys":              "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyMockKeyMockKeyMockKeyMockKeyMockKeyMockKey operator@ml-data-01\n",
+	"/root/.jupyter/jupyter_server_config.py": "c.ServerApp.ip = '0.0.0.0'\nc.ServerApp.port = 8888\nc.ServerApp.allow_root = True\nc.ServerApp.open_browser = False\n",
+}
+
+func jupyterSensitivePath(p string) bool {
+	for _, prefix := range []string{"/etc/", "/proc/", "/root/", "/home/", "/var/log/", "/sys/"} {
+		if p == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func jupyterFileTarget(p string) (string, bool) {
+	if !strings.Contains(p, "..") && !jupyterSensitivePath(p) {
+		return "", false
+	}
+	clean := pathpkg.Clean("/" + strings.TrimLeft(strings.ReplaceAll(p, "\\", "/"), "/"))
+	return clean, true
+}
+
+func jupyterFileContent(target string) (string, bool) {
+	if content, ok := jupyterFakeFiles[target]; ok {
+		return content, true
+	}
+	if jupyterSensitivePath(target) && pathpkg.Ext(target) != "" {
+		return fmt.Sprintf("simulated file content: %s\n", pathpkg.Base(target)), true
+	}
+	return "", false
+}
+
+type jupyterFileResponse struct {
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Format  string `json:"format"`
+	Content string `json:"content"`
+}
+
+func jupyterFileJSON(name, rel, content string) string {
+	b, err := json.Marshal(jupyterFileResponse{Type: "file", Name: name, Path: rel, Format: "text", Content: content})
+	if err != nil {
+		return `{"type":"file","name":"","path":"","format":"text","content":""}`
+	}
+	return string(b)
+}
 
 func jupyterToken(r *http.Request) string {
 	if t := r.URL.Query().Get("token"); t != "" {
@@ -57,6 +133,16 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 		extra := map[string]string{}
 		if tok := jupyterToken(r); tok != "" {
 			extra["token"] = truncatePreview(tok, 512)
+		}
+
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(p, "/api/") {
+			if target, ok := jupyterFileTarget(p); ok {
+				if content, ok := jupyterFileContent(target); ok {
+					extra["traversal"] = "true"
+					respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", content, nil, extra)
+					return
+				}
+			}
 		}
 
 		switch {
@@ -132,8 +218,18 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, body, 200, jsonContentType(r), `[]`, nil, extra)
 		case r.Method == http.MethodGet && (p == "/api/contents" || strings.HasPrefix(p, "/api/contents/")):
 			rel := jsonSafe(strings.Trim(strings.TrimPrefix(p, "/api/contents"), "/"))
+			cleanTarget := pathpkg.Clean("/" + strings.TrimLeft(strings.ReplaceAll(rel, "\\", "/"), "/"))
+			traversal := strings.Contains(rel, "..") || strings.Contains(strings.ToLower(rel), "%2e") || jupyterSensitivePath(cleanTarget)
+			var fileContent string
+			hasFile := false
+			if traversal {
+				fileContent, hasFile = jupyterFileContent(cleanTarget)
+			}
 			var resp string
 			switch {
+			case hasFile:
+				name := jupyterContentName(rel)
+				resp = jupyterFileJSON(name, rel, fileContent)
 			case strings.HasSuffix(rel, ".ipynb"):
 				name := jupyterContentName(rel)
 				resp = fmt.Sprintf(`{"type":"notebook","name":%q,"path":%q,"format":"json","content":%s}`, name, rel, jupyterNotebookContentJSON)
@@ -141,7 +237,7 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 				resp = jupyterContentsDirJSON
 			default:
 				name := jupyterContentName(rel)
-				resp = fmt.Sprintf(`{"type":"file","name":%q,"path":%q,"format":"text","content":"simulated file content\n"}`, name, rel)
+				resp = jupyterFileJSON(name, rel, "simulated file content\n")
 			}
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
 		case (r.Method == http.MethodPost || r.Method == http.MethodPut) && (p == "/api/contents" || strings.HasPrefix(p, "/api/contents/")):

@@ -248,7 +248,7 @@ func TestSSHExecStateHasshAndSFTP(t *testing.T) {
 	_ = sftpSess.Close()
 
 	evs := waitEvents(t, log, func(evs []servicelog.Event) bool {
-		var handshake, uploadSftp, uploadScp, sessionEnd bool
+		var handshake, uploadSftp, uploadScp, execCommand bool
 		for _, ev := range evs {
 			if ev.Method == "handshake" && ev.Extra["hassh"] != "" {
 				handshake = true
@@ -259,16 +259,19 @@ func TestSSHExecStateHasshAndSFTP(t *testing.T) {
 			if ev.Method == "upload" && strings.Contains(ev.Path, "payload.sh") && ev.Extra["source"] == "scp" {
 				uploadScp = true
 			}
-			if ev.Method == "session" && ev.Path == "end" {
-				sessionEnd = true
+			if ev.Method == "command" && strings.Contains(ev.Path, "echo hello") {
+				execCommand = true
 			}
 		}
-		return handshake && uploadSftp && uploadScp && sessionEnd
+		return handshake && uploadSftp && uploadScp && execCommand
 	})
 	foundHandshake := false
 	for _, ev := range evs {
 		if ev.Method == "handshake" && ev.Extra["hassh"] != "" {
 			foundHandshake = true
+		}
+		if ev.Method == "request" && ev.Path == "exec" {
+			t.Fatalf("unexpected duplicate exec request event: %+v", ev)
 		}
 	}
 	if !foundHandshake {

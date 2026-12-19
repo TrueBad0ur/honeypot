@@ -69,6 +69,12 @@ func New(cfg config.Config, svcLog *servicelog.Log) (*Server, error) {
 			return newSniffConn(conn, svcLog, ip, func() { srv.dropConnection(key) })
 		},
 		SessionRequestCallback: func(sess ssh.Session, requestType string) bool {
+			switch requestType {
+			case "exec", "shell", "subsystem":
+				// Exec commands, interactive sessions and subsystems are logged
+				// by their own handlers with full details.
+				return true
+			}
 			srv.logSessionRequest(sess, requestType)
 			return true
 		},
@@ -230,6 +236,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 	state := s.getSessionState(sess)
 	commands := 0
 	bytesIn, bytesOut := 0, 0
+	execMode := sess.RawCommand() != ""
 
 	extra := map[string]string{
 		"session_id":     sid,
@@ -242,16 +249,18 @@ func (s *Server) handleSession(sess ssh.Session) {
 	if persona.Container != "" {
 		extra["container"] = persona.Container
 	}
-	s.logEvent(servicelog.Event{
-		Time:     time.Now().Unix(),
-		Service:  "ssh",
-		RemoteIP: ip,
-		Protocol: "ssh",
-		Method:   "session",
-		Path:     "start",
-		Status:   200,
-		Extra:    extra,
-	})
+	if !execMode {
+		s.logEvent(servicelog.Event{
+			Time:     time.Now().Unix(),
+			Service:  "ssh",
+			RemoteIP: ip,
+			Protocol: "ssh",
+			Method:   "session",
+			Path:     "start",
+			Status:   200,
+			Extra:    extra,
+		})
+	}
 	if env := sess.Environ(); len(env) > 0 {
 		envExtra := map[string]string{
 			"session_id": sid,
@@ -275,6 +284,9 @@ func (s *Server) handleSession(sess ssh.Session) {
 		})
 	}
 	defer func() {
+		if execMode {
+			return
+		}
 		endExtra := map[string]string{
 			"session_id":     sid,
 			"username":       sess.User(),
@@ -369,11 +381,15 @@ func (s *Server) logCommand(sess ssh.Session, session *shell.Session, command, r
 		"username":       sess.User(),
 		"session_id":     sid,
 		"client_version": sess.Context().ClientVersion(),
+		"auth_method":    s.authMethod(sess.RemoteAddr()),
 	}
 	if session != nil {
 		extra["persona"] = session.Persona.Name
 		extra["hostname"] = session.Hostname
 		extra["cwd"] = session.Cwd
+		if session.Persona.Container != "" {
+			extra["container"] = session.Persona.Container
+		}
 	}
 	if err := s.log.Write(servicelog.Event{
 		Time:       ts,

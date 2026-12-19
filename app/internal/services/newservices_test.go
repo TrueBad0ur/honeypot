@@ -355,6 +355,18 @@ func TestJupyterHandler(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"started":true`) || !strings.Contains(rec.Body.String(), `"running":true`) {
 		t.Fatalf("status: %d %s", rec.Code, rec.Body)
 	}
+	rec = request(t, h, "GET", "/..%2F..%2F..%2F..%2F..%2F..%2Fetc%2Fpasswd", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "root:x:0:0:root:/root:/bin/bash") {
+		t.Fatalf("traversal passwd: %d %s", rec.Code, rec.Body)
+	}
+	rec = request(t, h, "GET", "/api/contents/..%2F..%2Fetc%2Fpasswd", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"type":"file"`) || !strings.Contains(rec.Body.String(), "root:x:0:0:root:/root:/bin/bash") {
+		t.Fatalf("api contents traversal: %d %s", rec.Code, rec.Body)
+	}
+	rec = request(t, h, "GET", "/..%2F..%2Fetc%2Fshadow", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "root:$6$simulatedSalt") {
+		t.Fatalf("traversal shadow: %d %s", rec.Code, rec.Body)
+	}
 	rec = request(t, h, "GET", "/api/kernels?token=query-token-abc", "")
 	if rec.Code != 200 {
 		t.Fatalf("token query: %d %s", rec.Code, rec.Body)
