@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -632,6 +633,220 @@ type statsLightEvent struct {
 	} `json:"artifacts"`
 }
 
+func skipJSONSpace(b []byte, i int) int {
+	for i < len(b) {
+		switch b[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func skipJSONString(b []byte, i int) (int, bool) {
+	if i >= len(b) || b[i] != '"' {
+		return i, false
+	}
+	i++
+	for i < len(b) {
+		if b[i] == '\\' {
+			i += 2
+			continue
+		}
+		if b[i] == '"' {
+			return i + 1, true
+		}
+		i++
+	}
+	return i, false
+}
+
+func skipJSONValue(b []byte, i int) (int, bool) {
+	if i >= len(b) {
+		return i, false
+	}
+	switch b[i] {
+	case '"':
+		return skipJSONString(b, i)
+	case '{', '[':
+		depth := 0
+		for i < len(b) {
+			switch b[i] {
+			case '"':
+				next, ok := skipJSONString(b, i)
+				if !ok {
+					return i, false
+				}
+				i = next
+				continue
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return i + 1, true
+				}
+			}
+			i++
+		}
+		return i, false
+	default:
+		for i < len(b) {
+			switch b[i] {
+			case ',', '}', ']', ' ', '\t', '\r', '\n':
+				return i, true
+			}
+			i++
+		}
+		return i, true
+	}
+}
+
+func decodeJSONStringBytes(raw []byte) (string, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", false
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		return string(inner), true
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func parseJSONInt(b []byte) (int64, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// parseStatsLightLine extracts only the fields needed by stats without
+// decoding large path/body/response strings. It returns ok=false on any
+// unexpected shape so callers can fall back to encoding/json.
+func parseStatsLightLine(line []byte) (statsLightEvent, bool) {
+	var ev statsLightEvent
+	i := skipJSONSpace(line, 0)
+	if i >= len(line) || line[i] != '{' {
+		return ev, false
+	}
+	i++
+	for {
+		i = skipJSONSpace(line, i)
+		if i >= len(line) {
+			return ev, false
+		}
+		if line[i] == '}' {
+			return ev, true
+		}
+		if line[i] == ',' {
+			i = skipJSONSpace(line, i+1)
+			if i >= len(line) {
+				return ev, false
+			}
+		}
+		if line[i] != '"' {
+			return ev, false
+		}
+		keyEnd, ok := skipJSONString(line, i)
+		if !ok {
+			return ev, false
+		}
+		keyRaw := line[i+1 : keyEnd-1]
+		if bytes.IndexByte(keyRaw, '\\') >= 0 {
+			return ev, false
+		}
+		key := string(keyRaw)
+		i = skipJSONSpace(line, keyEnd)
+		if i >= len(line) || line[i] != ':' {
+			return ev, false
+		}
+		i = skipJSONSpace(line, i+1)
+		if i >= len(line) {
+			return ev, false
+		}
+		switch key {
+		case "time", "status":
+			start := i
+			end, ok := skipJSONValue(line, i)
+			if !ok {
+				return ev, false
+			}
+			n, ok := parseJSONInt(line[start:end])
+			if !ok {
+				return ev, false
+			}
+			if key == "time" {
+				ev.Time = n
+			} else {
+				ev.Status = int(n)
+			}
+			i = end
+		case "service", "remote_ip", "country", "method":
+			if line[i] != '"' {
+				return ev, false
+			}
+			end, ok := skipJSONString(line, i)
+			if !ok {
+				return ev, false
+			}
+			val, ok := decodeJSONStringBytes(line[i:end])
+			if !ok {
+				return ev, false
+			}
+			switch key {
+			case "service":
+				ev.Service = val
+			case "remote_ip":
+				ev.RemoteIP = val
+			case "country":
+				ev.Country = val
+			case "method":
+				ev.Method = val
+			}
+			i = end
+		case "artifacts":
+			end, ok := skipJSONValue(line, i)
+			if !ok {
+				return ev, false
+			}
+			if line[i] == '[' && end > i+2 {
+				if err := json.Unmarshal(line[i:end], &ev.Artifacts); err != nil {
+					return ev, false
+				}
+			}
+			i = end
+		default:
+			end, ok := skipJSONValue(line, i)
+			if !ok {
+				return ev, false
+			}
+			i = end
+		}
+		i = skipJSONSpace(line, i)
+		if i >= len(line) {
+			return ev, false
+		}
+		if line[i] == ',' {
+			i++
+			continue
+		}
+		if line[i] == '}' {
+			return ev, true
+		}
+		return ev, false
+	}
+}
+
 // scanFileStatsLightFrom reads complete JSONL lines starting at offset and
 // returns the offset just past the last complete line consumed.
 func scanFileStatsLightFrom(path string, offset int64, fn func(statsLightEvent) bool) (int64, error) {
@@ -672,8 +887,12 @@ func scanFileStatsLightFrom(path string, offset int64, fn func(statsLightEvent) 
 		if len(line) == 0 {
 			continue
 		}
-		var ev statsLightEvent
-		if json.Unmarshal(line, &ev) == nil && !fn(ev) {
+		ev, ok := parseStatsLightLine(line)
+		if !ok {
+			ev = statsLightEvent{}
+			ok = json.Unmarshal(line, &ev) == nil
+		}
+		if ok && !fn(ev) {
 			return consumed, nil
 		}
 	}

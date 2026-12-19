@@ -58,7 +58,7 @@ Features:
 - filters: service (all 12 log types), date range, IP, country, User-Agent, method, HTTP status, artifact type, extra field text, full-text search
 - aggregate repeated events (`xN` badge + first/last seen) while keeping raw logs intact
 - pagination (`Load More`), live refresh mode (5s)
-- charts/stats: totals, per-service, per-country, per-day, artifact types, top IPs, and a clickable world map heatmap of requests by country that follows the active filters (rebuilt on Apply/live refresh)
+- charts/stats: totals, per-service, per-country, per-day, artifact types, top IPs, and a clickable world map heatmap of requests by country that follows the active filters (rebuilt after the log table on Apply/live refresh; clicking a country filters it, clicking it again or using Clear removes the country filter)
 - disk usage card: free space, total/used and percent for the logs filesystem (`df -h` style)
 - click an IP for a cross-service dossier (country/ASN/org, first/last, per-service counts, usernames, unique artifacts, recent events)
 - expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint

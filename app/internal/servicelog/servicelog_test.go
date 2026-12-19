@@ -1,6 +1,7 @@
 package servicelog
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -106,6 +107,28 @@ func TestQueryReverseLargeFile(t *testing.T) {
 	}
 	if len(more) != 5 || more[0].Time != base+1989 || more[4].Time != base+1985 {
 		t.Fatalf("offset 10 = %d events, first=%d last=%d", len(more), more[0].Time, more[len(more)-1].Time)
+	}
+}
+
+func TestParseStatsLightLineFastPath(t *testing.T) {
+	ev := Event{
+		Time: 1797702000, Service: "telnet", RemoteIP: "203.0.113.9", Country: "BR", Status: 200, Method: "command",
+		Path: "echo \"quoted\" \\ path", Body: strings.Repeat("x\\\"y", 4000), Response: "",
+		Artifacts: []loot.Artifact{{Type: "url", Value: "http://example.test"}},
+	}
+	line, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := parseStatsLightLine(line)
+	if !ok {
+		t.Fatal("fast parser rejected valid event")
+	}
+	if got.Time != ev.Time || got.Service != ev.Service || got.RemoteIP != ev.RemoteIP || got.Country != ev.Country || got.Status != ev.Status || got.Method != ev.Method {
+		t.Fatalf("fast parser mismatch: %+v", got)
+	}
+	if len(got.Artifacts) != 1 || got.Artifacts[0].Type != "url" {
+		t.Fatalf("fast parser artifacts = %+v", got.Artifacts)
 	}
 }
 

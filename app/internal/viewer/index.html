@@ -45,9 +45,16 @@
   .world-map { width:100%; height:auto; max-height:300px; display:block; }
   .world-map .country { fill:var(--panel2); stroke:var(--border); stroke-width:.6; vector-effect:non-scaling-stroke; }
   .world-map .country:hover { stroke:var(--accent); stroke-width:1.4; }
-  .map-meta { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-top:6px; font-size:11px; color:var(--muted); }
+  .world-map .country.selected { stroke:var(--accent); stroke-width:2; filter:brightness(1.15); }
+  .map-selected { margin-top:6px; font-size:11px; color:var(--muted); display:flex; align-items:center; gap:8px; min-height:20px; }
+  .map-selected b { color:var(--fg); }
+  .map-clear { padding:1px 6px; font-size:11px; }
+  .map-meta { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-top:4px; font-size:11px; color:var(--muted); }
   .map-scale { display:flex; align-items:center; gap:6px; }
   .map-swatch { width:90px; height:8px; border-radius:999px; border:1px solid var(--border); background:linear-gradient(90deg,#1f6feb,#f0b429,#f85149); }
+  .map-top { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; }
+  .map-top-btn { background:none; border:none; color:var(--accent); padding:0; border-radius:0; cursor:pointer; font:inherit; font-size:11px; }
+  .map-top-btn:hover { text-decoration:underline; }
   @media (max-width:720px) { .chart.map-chart { grid-column:auto; } }
   .bar-row { display:grid; grid-template-columns:minmax(70px, 34%) 1fr auto; gap:8px; align-items:center; padding:2px 0; font-size:12px; }
   .bar-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -317,7 +324,9 @@ let state = {
   groupSSH: true,
   renderedSessions: 0,
   liveTimer: null,
-  dossierSeq: 0
+  dossierSeq: 0,
+  statsAbort: null,
+  lastByCountry: null
 };
 
 function updateExportLinks() {
@@ -998,7 +1007,26 @@ function logParams(offset) {
   return params;
 }
 
+function abortStats() {
+  if (state.statsAbort) {
+    state.statsAbort.abort();
+    state.statsAbort = null;
+  }
+}
+
+function scheduleStats(seq) {
+  const run = () => {
+    if (seq === state.querySeq) loadStats(seq);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => setTimeout(run, 0));
+  } else {
+    setTimeout(run, 0);
+  }
+}
+
 async function loadFirstPage(isLive) {
+  abortStats();
   const seq = ++state.querySeq;
   state.loading = true;
   state.loadingMore = false;
@@ -1018,6 +1046,7 @@ async function loadFirstPage(isLive) {
       if (wrap) wrap.scrollTop = 0;
     }
     setShownStatus();
+    scheduleStats(seq);
   } catch (err) {
     if (seq === state.querySeq) setStatus('Error: ' + (err && err.message ? err.message : String(err)));
   } finally {
@@ -1107,6 +1136,9 @@ function mapHeatColor(value, max) {
 function renderCountryMap(container, byCountry) {
   container.textContent = '';
   const map = window.WORLD_MAP || {};
+  const names = window.COUNTRY_NAMES || {};
+  const input = $('f-country');
+  const selected = String((input && input.value) || '').trim().toUpperCase();
   const counts = {};
   Object.entries(byCountry || {}).forEach(([code, value]) => {
     const key = String(code || '').trim().toUpperCase();
@@ -1115,6 +1147,11 @@ function renderCountryMap(container, byCountry) {
   });
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const max = entries.length ? entries[0][1] : 0;
+  const pickCountry = (code) => {
+    $('f-country').value = String($('f-country').value || '').trim().toUpperCase() === code ? '' : code;
+    renderCountryMap(container, state.lastByCountry || {});
+    applyFilters();
+  };
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
   svg.setAttribute('viewBox', '0 0 1000 500');
@@ -1124,18 +1161,15 @@ function renderCountryMap(container, byCountry) {
   Object.entries(map).forEach(([code, info]) => {
     const path = document.createElementNS(svgNS, 'path');
     path.setAttribute('d', info.d || '');
-    path.setAttribute('class', 'country');
+    path.setAttribute('class', 'country' + (code === selected ? ' selected' : ''));
     path.setAttribute('fill-rule', 'evenodd');
     path.dataset.country = code;
     const count = counts[code] || 0;
     if (count > 0) {
       path.style.fill = mapHeatColor(count, max);
       path.style.cursor = 'pointer';
-      path.addEventListener('click', () => {
-        $('f-country').value = code;
-        applyFilters();
-      });
     }
+    path.addEventListener('click', () => pickCountry(code));
     const title = document.createElementNS(svgNS, 'title');
     title.textContent = (info.n || code) + ' — ' + count + (count === 1 ? ' request' : ' requests');
     path.appendChild(title);
@@ -1143,21 +1177,52 @@ function renderCountryMap(container, byCountry) {
   });
   container.appendChild(svg);
 
+  const selectedInfo = selected ? (map[selected] || null) : null;
+  const selectedWrap = el('div', null, 'map-selected');
+  if (selected) {
+    const label = el('span', null, '');
+    label.appendChild(document.createTextNode('Selected country: '));
+    label.appendChild(el('b', (selectedInfo && selectedInfo.n) || names[selected] || selected));
+    label.appendChild(document.createTextNode(' (' + selected + ')' + (counts[selected] ? ' — ' + counts[selected] + ' requests' : '')));
+    selectedWrap.appendChild(label);
+    const clearBtn = el('button', 'Clear', 'secondary small-btn map-clear');
+    clearBtn.type = 'button';
+    clearBtn.addEventListener('click', () => {
+      $('f-country').value = '';
+      renderCountryMap(container, state.lastByCountry || {});
+      applyFilters();
+    });
+    selectedWrap.appendChild(clearBtn);
+  } else {
+    selectedWrap.appendChild(el('span', 'Click a country or a top country link to filter', 'muted'));
+  }
+  container.appendChild(selectedWrap);
+
   const meta = el('div', null, 'map-meta');
   const scale = el('div', null, 'map-scale');
   scale.appendChild(el('span', null, '0'));
   scale.appendChild(el('span', null, 'map-swatch'));
   scale.appendChild(el('span', null, String(max)));
   meta.appendChild(scale);
-  const topText = entries.slice(0, 5).map(([code, count]) => {
-    const name = (map[code] && map[code].n) || code;
-    return name + ' ' + count;
-  }).join(' · ');
-  meta.appendChild(el('div', topText || 'No geolocated requests for current filter', topText ? '' : 'muted'));
+  const top = el('div', null, 'map-top');
+  if (entries.length) {
+    entries.slice(0, 5).forEach(([code, count]) => {
+      const name = (map[code] && map[code].n) || names[code] || code;
+      const btn = el('button', name + ' ' + count, 'map-top-btn');
+      btn.type = 'button';
+      btn.title = 'Filter by ' + name + ' (' + code + ')';
+      btn.addEventListener('click', () => pickCountry(code));
+      top.appendChild(btn);
+    });
+  } else {
+    top.appendChild(el('span', 'No geolocated requests for current filter', 'muted'));
+  }
+  meta.appendChild(top);
   container.appendChild(meta);
 }
 
 function renderStats(data) {
+  state.lastByCountry = data.by_country || {};
   $('stat-total').textContent = data.total !== undefined ? data.total : 0;
   $('stat-services').textContent = Object.keys(data.by_service || {}).length;
   $('stat-countries').textContent = Object.keys(data.by_country || {}).length;
@@ -1199,14 +1264,20 @@ function renderStatsError(message) {
 }
 
 async function loadStats(seq) {
+  abortStats();
+  const ctrl = new AbortController();
+  state.statsAbort = ctrl;
   try {
-    const res = await fetch('/api/stats?' + state.baseParams.toString(), { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch('/api/stats?' + state.baseParams.toString(), { credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (seq !== state.querySeq) return;
     renderStats(data);
   } catch (err) {
+    if (err && err.name === 'AbortError') return;
     if (seq === state.querySeq) renderStatsError(err && err.message ? err.message : String(err));
+  } finally {
+    if (state.statsAbort === ctrl) state.statsAbort = null;
   }
 }
 
@@ -1226,7 +1297,6 @@ function startLiveTimer() {
     }
     if (state.loading || state.loadingMore) return;
     loadFirstPage(true);
-    loadStats(state.querySeq);
   }, 5000);
 }
 
@@ -1239,10 +1309,9 @@ function applyFilters() {
   state.hasMore = false;
   $('rows').textContent = '';
   updateLoadMoreButton();
-  setStatus('Loading…');
+  setStatus('Loading logs…');
   updateExportLinks();
   loadFirstPage(false);
-  loadStats(state.querySeq);
 }
 
 function resetFilters() {
