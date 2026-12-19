@@ -1,3 +1,7 @@
-#docker build -t truebad0ur/ssh-honeypot:v0.1.3 .
-docker run -p 22:22 -v $(pwd)/app/honeypot.db:/project/honeypot.db ssh-honeypot:v0.1.3
+docker build -t truebad0ur/ssh-honeypot:latest ./app
+docker run -d --name ssh-honeypot --restart unless-stopped \
+  -p 22:2222 \
+  -v "$(pwd)/app/db:/project/db" \
+  -v "$(pwd)/app/keys:/project/keys" \
+  truebad0ur/ssh-honeypot:latest
 #litecli

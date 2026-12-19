@@ -1,21 +1,19 @@
-FROM golang:1.23-alpine3.20 AS builder
-RUN apk update && apk add --no-cache openssh-keygen build-base
-WORKDIR /build
-RUN ssh-keygen -f ./id_rsa -N ""
-
-COPY go.mod go.sum .
+FROM golang:1.27-alpine3.25 AS builder
+RUN apk add --no-cache build-base
+WORKDIR /src
+COPY go.mod go.sum ./
 RUN go mod download
+COPY . .
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/honeypot
 
-COPY main.go .
-RUN CGO_ENABLED=1 go build -o server main.go
-
-FROM alpine:3.20
+FROM alpine:3.25
+RUN apk add --no-cache ca-certificates \
+    && adduser -D -u 1000 honeypot \
+    && mkdir -p /project/db /project/keys \
+    && chown -R honeypot:honeypot /project
 WORKDIR /project
+COPY --from=builder /out/server .
+USER honeypot
 
-COPY --from=builder /build/server .
-COPY --from=builder /build/id_rsa .
-COPY --from=builder /build/id_rsa.pub .
-
-CMD ["./server", "fakeshell", "-p", "22", "-C"]
-
-EXPOSE 22
+EXPOSE 2222
+CMD ["./server", "fakeshell", "-p", "2222", "-k", "keys/id_rsa", "-C"]

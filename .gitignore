@@ -1,4 +1,8 @@
 id_rsa
 id_rsa.pub
 loot.csv
+app/db/*
+!app/db/.gitkeep
+app/keys/*
+!app/keys/.gitkeep
 app/db-backups/*

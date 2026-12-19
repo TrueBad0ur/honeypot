@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SSH Honeypot — Database Viewer</title>
-  <script src="https://sql.js.org/dist/sql-wasm.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sql.js@1.17.0/dist/sql-wasm.js"></script>
   <style>
     :root {
       --bg: #0d1117;
@@ -164,12 +164,16 @@
     <div class="tabs">
       <button data-tab="logins" class="active">Logins</button>
       <button data-tab="commands">Commands</button>
+      <button data-tab="sessions">Sessions</button>
+      <button data-tab="artifacts">Artifacts</button>
       <button data-tab="console">Console</button>
     </div>
 
     <div class="stats">
       <span>Logins: <strong id="login-count">0</strong></span>
       <span>Commands: <strong id="cmd-count">0</strong></span>
+      <span>Sessions: <strong id="session-count">0</strong></span>
+      <span>Artifacts: <strong id="artifact-count">0</strong></span>
     </div>
 
     <div id="logins-panel">
@@ -181,7 +185,7 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>ID</th><th>Username</th><th>Password</th><th>Remote IP</th><th>Client Version</th><th>Timestamp</th></tr></thead>
+          <thead><tr><th>ID</th><th>Session</th><th>Username</th><th>Password</th><th>Auth</th><th>Public Key</th><th>Remote IP</th><th>Client Version</th><th>Timestamp</th></tr></thead>
           <tbody id="logins-tbody"></tbody>
         </table>
       </div>
@@ -196,8 +200,37 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>ID</th><th>Username</th><th>Remote IP</th><th>Command</th><th>Timestamp</th></tr></thead>
+          <thead><tr><th>ID</th><th>Username</th><th>Remote IP</th><th>Command</th><th>Response</th><th>Timestamp</th></tr></thead>
           <tbody id="commands-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="sessions-panel" class="hidden">
+      <div class="filters">
+        <label>IP <input type="text" id="filter-sess-ip" placeholder="Filter..."></label>
+        <label>Username <input type="text" id="filter-sess-user" placeholder="Filter..."></label>
+        <button id="reset-sess-filters">Reset</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Session</th><th>Remote IP</th><th>Port</th><th>Username</th><th>Auth</th><th>Client Version</th><th>Persona</th><th>Start</th><th>End</th></tr></thead>
+          <tbody id="sessions-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="artifacts-panel" class="hidden">
+      <div class="filters">
+        <label>Type <input type="text" id="filter-art-type" placeholder="url / ip / domain..."></label>
+        <label>Value <input type="text" id="filter-art-value" placeholder="Filter..."></label>
+        <label>IP <input type="text" id="filter-art-ip" placeholder="Filter..."></label>
+        <button id="reset-art-filters">Reset</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Session</th><th>Remote IP</th><th>Type</th><th>Value</th><th>Context</th><th>Timestamp</th></tr></thead>
+          <tbody id="artifacts-tbody"></tbody>
         </table>
       </div>
     </div>
@@ -221,7 +254,7 @@
     let db = null;
 
     const config = {
-      locateFile: file => `https://sql.js.org/dist/${file}`
+      locateFile: file => `https://cdn.jsdelivr.net/npm/sql.js@1.17.0/dist/${file}`
     };
 
     initSqlJs(config).then(module => {
@@ -290,133 +323,19 @@
       return d.toISOString().replace('T', ' ').slice(0, 19);
     }
 
-    function hasResponseColumn() {
+    function tableExists(name) {
       if (!db) return false;
-      const info = runQuery("PRAGMA table_info(Command)");
-      return info.some(r => (r[1] || '').toLowerCase() === 'response');
+      return runQuery("SELECT name FROM sqlite_master WHERE type='table' AND name=?", [name]).length > 0;
     }
 
-    const HOSTNAME = 'kali';
-    function splitBySemicolonOutsideQuotes(s) {
-      const result = [];
-      let current = '';
-      let inSingle = false, inDouble = false;
-      for (let i = 0; i < s.length; i++) {
-        const c = s[i];
-        if (c === "'" && !inDouble) { inSingle = !inSingle; current += c; }
-        else if (c === '"' && !inSingle) { inDouble = !inDouble; current += c; }
-        else if (c === '\\' && i + 1 < s.length) { current += s[++i]; }
-        else if (c === ';' && !inSingle && !inDouble) { result.push(current); current = ''; }
-        else current += c;
-      }
-      result.push(current);
-      return result;
+    function tableColumns(name) {
+      if (!db || !tableExists(name)) return new Set();
+      const info = runQuery(`PRAGMA table_info(${name})`);
+      return new Set(info.map(r => (r[1] || '').toLowerCase()));
     }
-    function emulateCommandInJs(line, username) {
-      if (!line || !line.trim()) return '';
-      const out = [];
-      const lines = line.split('\n');
-      for (const ln of lines) {
-        const segments = splitBySemicolonOutsideQuotes(ln);
-        for (let seg of segments) {
-          seg = seg.trim();
-          if (!seg) continue;
-          const parts = seg.split(/\s+/).filter(Boolean);
-          if (!parts.length) continue;
-          let cmd = parts[0];
-          const rest = seg.slice(seg.indexOf(parts[0]) + parts[0].length).trim();
-          if (cmd.includes('=') || ['for','do','done','if','then','fi','break','export'].includes(cmd)) continue;
-          if (cmd === '/bin/./uname' || cmd.endsWith('uname')) cmd = 'uname';
-          const u = username || 'user';
-          switch (cmd) {
-            case 'exit': case 'cd': case 'chmod': case 'rm': case 'history': case 'sleep': case 'mv': continue;
-            case 'ls':
-              if (rest.includes('-la') && (seg.includes('/var/run') || seg.includes('var/run')))
-                out.push('total 12\ndrwxr-xr-x 12 root root 300 Jan 15 12:34 .\ndrwxr-xr-x 5 root root 4096 Jan 14 10:00 ..\n-rw-r--r-- 1 root root 0 Jan 15 12:00 gcc.pid');
-              else if (rest.includes('-la') && seg.includes('/ '))
-                out.push('total 64\ndrwxr-xr-x 5 root root 4096 Jan 15 12:00 .\nlrwxrwxrwx 1 root root 7 Jan 14 10:00 bin -> usr/bin\ndrwxr-xr-x 2 root root 4096 Jan 14 10:00 home\ndrwxr-xr-x 2 root root 4096 Jan 14 10:00 root');
-              else out.push('id_rsa  id_rsa.pub  configs');
-              break;
-            case 'whoami': out.push(u); break;
-            case 'id': out.push(`uid=1000(${u}) gid=1000(${u}) groups=1000(${u}),27(sudo),999(docker)`); break;
-            case 'pwd': out.push(`/home/${u}`); break;
-            case 'echo':
-              if (seg.includes('UNAME:')) out.push(`UNAME:Linux #1 SMP Debian 5.10.162-1 (2023-01-21) ${HOSTNAME} 5.10.0-21-amd64 x86_64`);
-              else if (seg.includes('ARCH:')) out.push('ARCH:x86_64');
-              else if (seg.includes('UPTIME:')) out.push('UPTIME:123456');
-              else if (seg.includes('CPUS:')) out.push('CPUS:4');
-              else if (seg.includes('CPU_MODEL:')) out.push('CPU_MODEL: Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz');
-              else if (seg.includes('GPU:')) out.push('GPU: 00:02.0 VGA compatible controller: Intel Corporation HD Graphics 630');
-              else if (seg.includes('CAT_HELP:')) out.push('CAT_HELP: Usage: cat [OPTION]... [FILE]... -n number output lines');
-              else if (seg.includes('LS_HELP:')) out.push('LS_HELP: Usage: ls [OPTION]... [FILE]... -l use a long listing format');
-              else if (seg.includes('LAST:')) out.push('LAST: root pts/0 1.2.3.4 Mon Jan 15 12:34 still logged in');
-              break;
-            case 'cat':
-              if (seg.includes('/dev/null') && seg.includes('>')) break;
-              if (seg.includes('/etc/hostname')) out.push(HOSTNAME);
-              else if (seg.includes('/etc/passwd')) out.push('root:x:0:0:root:/root:/bin/bash');
-              else if (seg.includes('/etc/shadow')) out.push('root:*:19000:0:99999:7:::');
-              else if (seg.includes('/proc/cpuinfo')) out.push('model name\t: Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz');
-              else if (seg.includes('/proc/version')) out.push('Linux version 5.10.0-21-amd64 (debian-kernel@lists.debian.org) (gcc (Debian 10.2.1-6) 10.2.1 20210110, GNU ld (GNU Binutils for Debian) 2.35.2) #1 SMP Debian 5.10.162-1 (2023-01-21)');
-              else if (seg.includes('/proc/uptime')) out.push('123456.78 123455.12');
-              else out.push(`bash: ${cmd}: command not found`);
-              break;
-            case 'nproc': out.push('4'); break;
-            case 'grep':
-              if (seg.includes('/proc/cpuinfo')) out.push(seg.includes('-c') && seg.includes('processor') ? '4' : 'model name\t: Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz');
-              break;
-            case 'uname':
-              const onlyM = rest.includes('-m') && !rest.includes('-s') && !rest.includes('-v') && !rest.includes('-n') && !rest.includes('-r');
-              out.push(onlyM ? 'x86_64' : `Linux #1 SMP Debian 5.10.162-1 (2023-01-21) ${HOSTNAME} 5.10.0-21-amd64 x86_64`);
-              break;
-            case 'uptime': out.push(' 12:34:56 up 2 days,  3:21,  1 user,  load average: 0.12, 0.08, 0.06'); break;
-            case 'hostname': out.push(HOSTNAME); break;
-            case 'lscpu': out.push('Model name:            Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz'); break;
-            case 'lspci':
-              if (seg.includes('grep VGA -c') || (seg.includes('VGA') && seg.includes('-c'))) out.push('1');
-              else if (seg.includes('VGA') || seg.includes('3D')) out.push('00:02.0 VGA compatible controller: Intel Corporation HD Graphics 630');
-              else out.push('00:00.0 Host bridge: Intel Corporation 8th Gen Core Processor Host Bridge\n00:02.0 VGA compatible controller: Intel Corporation HD Graphics 630');
-              break;
-            case 'nvidia-smi':
-              if (seg.includes('grep . -c') || (seg.includes('Product Name') && seg.includes('-c'))) out.push('1');
-              else out.push('==============NVSMI LOG==============\nDriver Version: 535.129.03   CUDA Version: 12.2\n\nAttached GPUs: 1\n\nGPU 00000000:01:00.0\n    Product Name: NVIDIA GeForce GTX 1080\n    Product Brand: GeForce\n    ...');
-              break;
-            case 'curl': case 'wget':
-              if (line.includes('| sh') || line.includes(' sh -s ')) out.push('#!/bin/sh\nexit 0');
-              else if (line.includes('http') || line.includes('://')) out.push(line.includes('curl') ? '  % Total    % Received ... 100   123  100   123 ...' : '--2024-01-15 12:34:56--  http://example.com/script.sh\n... saved [1234/1234]');
-              else out.push(`bash: ${cmd}: command not found`);
-              break;
-            case 'good':
-              if (line.includes('http') || line.includes('://')) out.push('--2024-01-15 12:34:56--  http://example.com/script.sh\n... saved [1234/1234]');
-              else out.push(`bash: ${cmd}: command not found`);
-              break;
-            case 'ip':
-              out.push(line.includes(' route') ? '10.0.0.0/24 dev eth0 proto kernel scope link src 10.0.0.5' : '1: lo: <LOOPBACK,UP> mtu 65536\n2: eth0: <BROADCAST,UP> mtu 1500');
-              break;
-            case 'ssh':
-              if (rest.includes('-V')) out.push('OpenSSH_8.2p1 Debian-4');
-              else out.push(`bash: ${cmd}: command not found`);
-              break;
-            case 'env': out.push(`USER=${u}\nHOME=/home/${u}\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nPWD=/home/${u}\nLANG=C.UTF-8`); break;
-            case 'which':
-              if (seg.includes('apt')) out.push('/usr/bin/apt');
-              else { const arg = rest.split(/\s+/)[0]; if (arg && (seg.includes('nproc') || seg.includes('curl') || seg.includes('wget') || seg.includes('grep') || seg.includes('uname'))) out.push('/usr/bin/' + arg); }
-              break;
-            case 'ping': if (seg.includes('-c')) out.push('1 packets transmitted, 1 received, 0% packet loss'); break;
-            case 'ps': out.push('  PID TTY      TIME CMD\n  1 ?     00:00:01 systemd\n  2 ?     00:00:00 kthreadd'); break;
-            case 'mount': out.push('sysfs on /sys type sysfs (rw,nosuid,nodev,noexec)\nproc on /proc type proc (rw,nosuid,nodev,noexec)'); break;
-            case 'netstat': if (seg.includes('-tulpn') || seg.includes('-tln')) out.push('tcp  0  0 0.0.0.0:22  0.0.0.0:*  LISTEN  1234/sshd'); break;
-            case 'ss': if (seg.includes('-tuln') || seg.includes('-tln')) out.push('State  Recv-Q Send-Q Local Address:Port  Peer Address:Port\ntcp   LISTEN 0  128  0.0.0.0:22  0.0.0.0:*'); break;
-            case 'systemctl': if (seg.includes('list-units') || seg.includes('running')) out.push('sshd.service  loaded active running OpenSSH daemon'); break;
-            case 'time': out.push('0.00user 0.00system 0:00.00elapsed 0%CPU'); break;
-            case 'dmidecode': if (seg.includes('processor-version') || seg.includes('-s')) out.push('Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz'); break;
-            default:
-              if (cmd.startsWith('./') || (cmd === 'sh' && parts.length > 1)) break;
-              if (cmd !== 'scp') out.push(`bash: ${cmd}: command not found`);
-          }
-        }
-      }
-      return out.join('\n') ? out.join('\n') + '\n' : '';
+
+    function hasResponseColumn() {
+      return tableColumns('Command').has('response');
     }
 
     function refresh() {
@@ -424,24 +343,38 @@
 
       const loginCount = runQuery('SELECT COUNT(*) FROM Login')[0]?.[0] ?? 0;
       const cmdCount = runQuery('SELECT COUNT(*) FROM Command')[0]?.[0] ?? 0;
+      const sessionCount = tableExists('Session') ? (runQuery('SELECT COUNT(*) FROM Session')[0]?.[0] ?? 0) : 0;
+      const artifactCount = tableExists('Artifact') ? (runQuery('SELECT COUNT(*) FROM Artifact')[0]?.[0] ?? 0) : 0;
       document.getElementById('login-count').textContent = loginCount;
       document.getElementById('cmd-count').textContent = cmdCount;
+      document.getElementById('session-count').textContent = sessionCount;
+      document.getElementById('artifact-count').textContent = artifactCount;
 
       renderLogins();
       renderCommands();
+      renderSessions();
+      renderArtifacts();
       refreshConsoleSessions();
     }
+
+    let consoleSessions = [];
 
     function refreshConsoleSessions() {
       const sel = document.getElementById('console-session');
       const meta = document.getElementById('console-meta');
       const out = document.getElementById('console-output');
       if (!db || !sel) return;
-      const rows = runQuery('SELECT DISTINCT RemoteIP, Username FROM Command ORDER BY RemoteIP, Username');
-      sel.innerHTML = '<option value="">— select —</option>' + rows.map((r, i) => {
-        const key = (r[0] || '') + '|' + (r[1] || '');
-        return `<option value="${escapeHtml(key)}">${escapeHtml(r[0] || '')} (${escapeHtml(r[1] || '')})</option>`;
-      }).join('');
+      const cmdCols = tableColumns('Command');
+      if (cmdCols.has('sessionid')) {
+        const rows = runQuery("SELECT DISTINCT SessionID, RemoteIP, Username FROM Command WHERE SessionID IS NOT NULL AND SessionID != '' ORDER BY RemoteIP, Username");
+        consoleSessions = rows.map(r => ({ sid: r[0], ip: r[1], user: r[2] }));
+      } else {
+        consoleSessions = runQuery('SELECT DISTINCT RemoteIP, Username FROM Command ORDER BY RemoteIP, Username')
+          .map(r => ({ sid: '', ip: r[0], user: r[1] }));
+      }
+      sel.innerHTML = '<option value="">— select —</option>' + consoleSessions.map((s, i) =>
+        `<option value="${i}">${escapeHtml(s.ip ?? '')} (${escapeHtml(s.user ?? '')})${s.sid ? ' · ' + escapeHtml(s.sid.slice(0, 12)) : ''}</option>`
+      ).join('');
       sel.value = '';
       meta.textContent = '';
       out.innerHTML = '';
@@ -451,23 +384,31 @@
       const sel = document.getElementById('console-session');
       const meta = document.getElementById('console-meta');
       const out = document.getElementById('console-output');
-      const val = sel.value;
-      if (!val || !db) { meta.textContent = ''; out.innerHTML = ''; return; }
-      const [ip, user] = val.split('|');
+      const idx = parseInt(sel.value, 10);
+      if (Number.isNaN(idx) || !consoleSessions[idx] || !db) { meta.textContent = ''; out.innerHTML = ''; return; }
+      const s = consoleSessions[idx];
       const hasResp = hasResponseColumn();
-      const sql = hasResp
-        ? 'SELECT CommandID, Username, RemoteIP, Command, Response, Timestamp FROM Command WHERE RemoteIP = ? AND Username = ? ORDER BY CommandID ASC'
-        : 'SELECT CommandID, Username, RemoteIP, Command, Timestamp FROM Command WHERE RemoteIP = ? AND Username = ? ORDER BY CommandID ASC';
-      const rows = runQuery(sql, [ip, user]);
+      const cmdCols = tableColumns('Command');
+      const selFields = hasResp
+        ? 'SELECT CommandID, Username, RemoteIP, Command, Response, Timestamp FROM Command'
+        : 'SELECT CommandID, Username, RemoteIP, Command, Timestamp FROM Command';
+      let sql, params;
+      if (s.sid && cmdCols.has('sessionid')) {
+        sql = selFields + ' WHERE SessionID = ? ORDER BY CommandID ASC';
+        params = [s.sid];
+      } else {
+        sql = selFields + ' WHERE RemoteIP = ? AND Username = ? ORDER BY CommandID ASC';
+        params = [s.ip, s.user];
+      }
+      const rows = runQuery(sql, params);
       const firstTs = rows[0] ? rows[0][hasResp ? 5 : 4] : null;
       const lastTs = rows.length ? rows[rows.length - 1][hasResp ? 5 : 4] : null;
       meta.textContent = rows.length + ' commands' + (firstTs && lastTs ? ' • ' + formatTs(firstTs) + ' — ' + formatTs(lastTs) : '');
       const hostname = 'kali';
       out.innerHTML = rows.map(r => {
         const cmd = (r[3] ?? '').trim();
-        const respFromDb = hasResp ? (r[4] ?? '') : '';
-        const resp = (respFromDb && respFromDb.trim()) ? respFromDb : emulateCommandInJs(cmd, user || 'user');
-        return '<div class="console-block"><div class="console-line"><span class="console-prompt">' + escapeHtml(user || 'user') + '@' + hostname + ':~$ </span>' + escapeHtml(cmd) + '</div>' + (resp ? '<div class="console-out">' + escapeHtml(resp) + '</div>' : '') + '</div>';
+        const resp = hasResp ? (r[4] ?? '') : '';
+        return '<div class="console-block"><div class="console-line"><span class="console-prompt">' + escapeHtml(s.user || 'user') + '@' + hostname + ':~$ </span>' + escapeHtml(cmd) + '</div>' + (resp ? '<div class="console-out">' + escapeHtml(resp) + '</div>' : '') + '</div>';
       }).join('');
     }
 
@@ -489,35 +430,97 @@
 
     function renderLogins() {
       const f = getLoginFilters();
-      let sql = 'SELECT LoginID, Username, Password, RemoteIP, RemoteVersion, Timestamp FROM Login WHERE 1=1';
+      const cols = tableColumns('Login');
+      const sid = cols.has('sessionid') ? 'SessionID' : 'NULL';
+      const auth = cols.has('authmethod') ? 'AuthMethod' : 'NULL';
+      const key = cols.has('publickeyfingerprint') ? 'PublicKeyFingerprint' : 'NULL';
+      let sql = `SELECT LoginID, ${sid}, Username, Password, ${auth}, ${key}, RemoteIP, RemoteVersion, Timestamp FROM Login WHERE 1=1`;
       const params = [];
       if (f.user) { params.push('%' + f.user + '%'); sql += ' AND Username LIKE ?'; }
       if (f.ip) { params.push('%' + f.ip + '%'); sql += ' AND RemoteIP LIKE ?'; }
       if (f.pass) { params.push('%' + f.pass + '%'); sql += ' AND Password LIKE ?'; }
-      sql += ' ORDER BY Timestamp DESC';
+      sql += ' ORDER BY LoginID DESC';
 
       const rows = runQuery(sql, params);
       const tbody = document.getElementById('logins-tbody');
       tbody.innerHTML = rows.map(r => `
         <tr>
           <td>${r[0]}</td>
+          <td class="mono">${escapeHtml((r[1] ?? '').slice(0, 12))}</td>
+          <td class="mono">${escapeHtml(r[2] ?? '')}</td>
+          <td class="mono">${escapeHtml(r[3] ?? '')}</td>
+          <td class="mono">${escapeHtml(r[4] ?? '')}</td>
+          <td class="mono">${escapeHtml(r[5] ?? '')}</td>
+          <td class="mono">${escapeHtml(r[6] ?? '')}</td>
+          <td class="mono">${escapeHtml(r[7] ?? '')}</td>
+          <td class="timestamp">${formatTs(r[8])}</td>
+        </tr>
+      `).join('');
+    }
+
+    function renderSessions() {
+      const tbody = document.getElementById('sessions-tbody');
+      if (!tableExists('Session')) { tbody.innerHTML = ''; return; }
+      const ip = document.getElementById('filter-sess-ip').value.trim();
+      const user = document.getElementById('filter-sess-user').value.trim();
+      let sql = 'SELECT SessionID, RemoteIP, RemotePort, Username, AuthMethod, ClientVersion, Persona, StartTimestamp, EndTimestamp FROM Session WHERE 1=1';
+      const params = [];
+      if (ip) { params.push('%' + ip + '%'); sql += ' AND RemoteIP LIKE ?'; }
+      if (user) { params.push('%' + user + '%'); sql += ' AND Username LIKE ?'; }
+      sql += ' ORDER BY StartTimestamp DESC';
+      const rows = runQuery(sql, params);
+      tbody.innerHTML = rows.map(r => `
+        <tr>
+          <td class="mono" title="${escapeHtml(r[0] ?? '')}">${escapeHtml((r[0] ?? '').slice(0, 12))}</td>
           <td class="mono">${escapeHtml(r[1] ?? '')}</td>
           <td class="mono">${escapeHtml(r[2] ?? '')}</td>
           <td class="mono">${escapeHtml(r[3] ?? '')}</td>
           <td class="mono">${escapeHtml(r[4] ?? '')}</td>
-          <td class="timestamp">${formatTs(r[5])}</td>
+          <td class="mono">${escapeHtml(r[5] ?? '')}</td>
+          <td class="mono">${escapeHtml(r[6] ?? '')}</td>
+          <td class="timestamp">${formatTs(r[7])}</td>
+          <td class="timestamp">${formatTs(r[8])}</td>
+        </tr>
+      `).join('');
+    }
+
+    function renderArtifacts() {
+      const tbody = document.getElementById('artifacts-tbody');
+      if (!tableExists('Artifact')) { tbody.innerHTML = ''; return; }
+      const type = document.getElementById('filter-art-type').value.trim();
+      const value = document.getElementById('filter-art-value').value.trim();
+      const ip = document.getElementById('filter-art-ip').value.trim();
+      let sql = 'SELECT ArtifactID, SessionID, RemoteIP, Type, Value, Context, Timestamp FROM Artifact WHERE 1=1';
+      const params = [];
+      if (type) { params.push('%' + type + '%'); sql += ' AND Type LIKE ?'; }
+      if (value) { params.push('%' + value + '%'); sql += ' AND Value LIKE ?'; }
+      if (ip) { params.push('%' + ip + '%'); sql += ' AND RemoteIP LIKE ?'; }
+      sql += ' ORDER BY ArtifactID DESC';
+      const rows = runQuery(sql, params);
+      tbody.innerHTML = rows.map(r => `
+        <tr>
+          <td>${r[0]}</td>
+          <td class="mono" title="${escapeHtml(r[1] ?? '')}">${escapeHtml((r[1] ?? '').slice(0, 12))}</td>
+          <td class="mono">${escapeHtml(r[2] ?? '')}</td>
+          <td class="mono">${escapeHtml(r[3] ?? '')}</td>
+          <td class="mono cmd-cell">${escapeHtml(r[4] ?? '')}</td>
+          <td class="mono cmd-cell">${escapeHtml(r[5] ?? '')}</td>
+          <td class="timestamp">${formatTs(r[6])}</td>
         </tr>
       `).join('');
     }
 
     function renderCommands() {
       const f = getCmdFilters();
-      let sql = 'SELECT CommandID, Username, RemoteIP, Command, Timestamp FROM Command WHERE 1=1';
+      const hasResp = hasResponseColumn();
+      let sql = hasResp
+        ? 'SELECT CommandID, Username, RemoteIP, Command, Response, Timestamp FROM Command WHERE 1=1'
+        : 'SELECT CommandID, Username, RemoteIP, Command, Timestamp FROM Command WHERE 1=1';
       const params = [];
       if (f.user) { params.push('%' + f.user + '%'); sql += ' AND Username LIKE ?'; }
       if (f.ip) { params.push('%' + f.ip + '%'); sql += ' AND RemoteIP LIKE ?'; }
       if (f.text) { params.push('%' + f.text + '%'); sql += ' AND Command LIKE ?'; }
-      sql += ' ORDER BY Timestamp DESC';
+      sql += ' ORDER BY CommandID DESC';
 
       const rows = runQuery(sql, params);
       const tbody = document.getElementById('commands-tbody');
@@ -527,24 +530,25 @@
           <td class="mono">${escapeHtml(r[1] ?? '')}</td>
           <td class="mono">${escapeHtml(r[2] ?? '')}</td>
           <td class="mono cmd-cell">${escapeHtml(r[3] ?? '')}</td>
-          <td class="timestamp">${formatTs(r[4])}</td>
+          <td class="mono cmd-cell">${escapeHtml(hasResp ? (r[4] ?? '') : '')}</td>
+          <td class="timestamp">${formatTs(hasResp ? r[5] : r[4])}</td>
         </tr>
       `).join('');
     }
 
     function escapeHtml(s) {
-      const div = document.createElement('div');
-      div.textContent = s;
-      return div.innerHTML;
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
     }
 
     document.querySelectorAll('.tabs button').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
-        document.getElementById('logins-panel').classList.toggle('hidden', btn.dataset.tab !== 'logins');
-        document.getElementById('commands-panel').classList.toggle('hidden', btn.dataset.tab !== 'commands');
-        document.getElementById('console-panel').classList.toggle('hidden', btn.dataset.tab !== 'console');
+        ['logins', 'commands', 'sessions', 'artifacts', 'console'].forEach(tab => {
+          document.getElementById(tab + '-panel').classList.toggle('hidden', btn.dataset.tab !== tab);
+        });
         if (btn.dataset.tab === 'console') refreshConsoleSessions();
       });
     });
@@ -554,6 +558,12 @@
     });
     ['filter-cmd-user','filter-cmd-ip','filter-cmd-text'].forEach(id => {
       document.getElementById(id).addEventListener('input', debounce(renderCommands, 250));
+    });
+    ['filter-sess-ip','filter-sess-user'].forEach(id => {
+      document.getElementById(id).addEventListener('input', debounce(renderSessions, 250));
+    });
+    ['filter-art-type','filter-art-value','filter-art-ip'].forEach(id => {
+      document.getElementById(id).addEventListener('input', debounce(renderArtifacts, 250));
     });
 
     document.getElementById('reset-login-filters').addEventListener('click', () => {
@@ -567,6 +577,17 @@
       document.getElementById('filter-cmd-ip').value = '';
       document.getElementById('filter-cmd-text').value = '';
       renderCommands();
+    });
+    document.getElementById('reset-sess-filters').addEventListener('click', () => {
+      document.getElementById('filter-sess-ip').value = '';
+      document.getElementById('filter-sess-user').value = '';
+      renderSessions();
+    });
+    document.getElementById('reset-art-filters').addEventListener('click', () => {
+      document.getElementById('filter-art-type').value = '';
+      document.getElementById('filter-art-value').value = '';
+      document.getElementById('filter-art-ip').value = '';
+      renderArtifacts();
     });
 
     document.getElementById('console-session').addEventListener('change', onConsoleSessionChange);
