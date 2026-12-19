@@ -39,12 +39,18 @@ func TestBotProbeRoutes(t *testing.T) {
 		t.Fatalf("jupyter SSE = %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}
 	rec = request(t, jup, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"jupyter-server"`) {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"jupyter-server"`) ||
+		!strings.Contains(rec.Body.String(), "jupyter_read_file") || !strings.Contains(rec.Body.String(), "file:///etc/shadow") {
 		t.Fatalf("jupyter MCP initialize = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = request(t, jup, "POST", "/api/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"jupyter_list_files"}}`)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Simulated Jupyter MCP tool jupyter_list_files") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Simulated Jupyter MCP tool jupyter_list_files") ||
+		!strings.Contains(rec.Body.String(), "cloud-credentials.json") {
 		t.Fatalf("jupyter MCP call = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, jup, "POST", "/mcp", `{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"file:///etc/shadow"}}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "root:$6$simulatedSalt") {
+		t.Fatalf("jupyter MCP resource read = %d %s", rec.Code, rec.Body.String())
 	}
 
 	comfy := ComfyUIHandler(log)

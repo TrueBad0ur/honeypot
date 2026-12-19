@@ -195,7 +195,7 @@ func LiteLLMHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodGet && (p == "/health" || p == "/health/liveliness" || p == "/health/readiness"):
 			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"healthy"}`, nil)
 		case r.Method == http.MethodGet && (p == "/" || p == ""):
-			respond(w, r, l, body, 200, jsonContentType(r), `{"message":"LiteLLM Proxy"}`, nil)
+			respond(w, r, l, body, 200, jsonContentType(r), `{"message":"LiteLLM Proxy","version":"1.63.0","auth":"disabled","endpoints":["/v1/models","/model/info","/key/info","/mcp","/sse"]}`, nil)
 		case r.Method == http.MethodGet && p == "/favicon.ico":
 			respond(w, r, l, body, 204, "image/x-icon", "", nil)
 		case r.Method == http.MethodGet && (p == "/models" || p == "/v1/models"):

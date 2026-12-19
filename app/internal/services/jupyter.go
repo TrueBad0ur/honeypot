@@ -12,7 +12,7 @@ import (
 	"ssh-honeypot/internal/servicelog"
 )
 
-const jupyterLoginPage = `<!DOCTYPE html><html><head><title>Jupyter</title></head><body><h1>Jupyter Notebook</h1><form method="post" action="/login"><input name="username" placeholder="Username"><input name="password" type="password" placeholder="Password"><button type="submit">Log in</button></form></body></html>`
+const jupyterLoginPage = `<!DOCTYPE html><html><head><title>Jupyter</title></head><body><h1>Jupyter Notebook</h1><form method="post" action="/login"><input name="username" placeholder="Username" value="jovyan"><input name="password" type="password" placeholder="Password"><button type="submit">Log in</button></form><p class="hint">Server token: <code>simulated-token-7f3a9c2e</code></p><!-- default account: jovyan / simulated-token-7f3a9c2e --></body></html>`
 
 const jupyterTreePage = `<!DOCTYPE html><html><head><title>Jupyter</title></head><body><h1>Files</h1><ul><li>Untitled.ipynb</li><li>work/</li></ul></body></html>`
 
@@ -20,9 +20,11 @@ const jupyterLabPage = `<!DOCTYPE html><html><head><title>Jupyter</title></head>
 
 const jupyterAPIVersionJSON = `{"base_url":"/","version":"6.5.4"}`
 
+const jupyterDemoKernelID = "8a7d5c2f-1111-2222-3333-444455556666"
+
 const jupyterKernelSpecsJSON = `{"default":"python3","kernelspecs":{"python3":{"name":"python3","display_name":"Python 3 (ipykernel)","language":"python","argv":["python3","-m","ipykernel_launcher","-f","{connection_file}"],"resource_dir":""}}}`
 
-const jupyterContentsDirJSON = `{"type":"directory","name":"","path":"","content":[{"name":"Untitled.ipynb","type":"notebook"},{"name":"work","type":"directory"}]}`
+const jupyterContentsDirJSON = `{"type":"directory","name":"","path":"","content":[{"name":"Untitled.ipynb","type":"notebook"},{"name":"training-pipeline.ipynb","type":"notebook"},{"name":"secrets.env","type":"file"},{"name":"cloud-credentials.json","type":"file"},{"name":"deploy-key.pem","type":"file"},{"name":"work","type":"directory"}]}`
 
 const jupyterNotebookContentJSON = `{"nbformat":4,"nbformat_minor":5,"metadata":{"kernelspec":{"name":"python3","display_name":"Python 3 (ipykernel)","language":"python"},"language_info":{"name":"python"}},"cells":[{"cell_type":"code","metadata":{},"execution_count":1,"source":["import os\n","API_KEY = os.environ.get('API_KEY', 'sk-simulated-secret')\n","print(API_KEY)\n"],"outputs":[{"output_type":"stream","name":"stdout","text":["sk-simulated-secret\n"]}]}]}`
 
@@ -80,6 +82,16 @@ func jupyterFileTarget(p string) (string, bool) {
 func jupyterFileContent(target string) (string, bool) {
 	if content, ok := jupyterFakeFiles[target]; ok {
 		return content, true
+	}
+	switch target {
+	case "/secrets.env":
+		return "AWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nAWS_SECRET_ACCESS_KEY=simulated-secret-key\nOPENAI_API_KEY=sk-simulated-openai-prod-1234567890\nDATABASE_URL=postgres://admin:simulated-secret@db:5432/prod\nJUPYTER_TOKEN=simulated-token-7f3a9c2e\n", true
+	case "/cloud-credentials.json":
+		return `{"type":"service_account","project_id":"ml-prod-4821","private_key_id":"simulated-key-id","private_key":"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC...simulated...\n-----END PRIVATE KEY-----\n","client_email":"ml-pipeline@ml-prod-4821.iam.gserviceaccount.com"}`, true
+	case "/deploy-key.pem":
+		return "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACBzaW11bGF0ZWQta2V5LWZvci1ob25leXBvdC1vbmx5LTAxMjM0NTY3ODkA\n-----END OPENSSH PRIVATE KEY-----\n", true
+	case "/home/jovyan/work/credentials.json":
+		return `{"aws_access_key_id":"AKIASIMULATEDKEY","aws_secret_access_key":"simulated-secret-key","region":"us-east-1","hf_token":"hf_simulated_1234567890","api_token":"sk-simulated-secret"}`, true
 	}
 	if jupyterSensitivePath(target) && pathpkg.Ext(target) != "" {
 		return fmt.Sprintf("simulated file content: %s\n", pathpkg.Base(target)), true
@@ -150,12 +162,12 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			return
 		}
 		if r.Method == http.MethodGet && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
-			resp := mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, "jupyter-server", "6.5.4", "Jupyter", jupyterMCPTools)
+			resp := mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, jupyterMCPServer)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
 			return
 		}
 		if r.Method == http.MethodPost && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/" || p == "/messages") {
-			resp := mcpJSONRPCResponse(body, "jupyter-server", "6.5.4", "Jupyter", jupyterMCPTools)
+			resp := mcpJSONRPCResponse(body, jupyterMCPServer)
 			if resp == "" {
 				respondExtra(w, r, l, body, 202, jsonContentType(r), "", nil, extra)
 				return
@@ -207,10 +219,11 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, body, 200, jsonContentType(r), jupyterAPIVersionJSON, nil, extra)
 		case r.Method == http.MethodGet && p == "/api/status":
 			now := time.Now().UTC().Format(time.RFC3339)
-			resp := fmt.Sprintf(`{"started":%q,"last_activity":%q,"kernels":0,"connections":0}`, now, now)
+			resp := fmt.Sprintf(`{"started":%q,"last_activity":%q,"kernels":1,"connections":2}`, now, now)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
 		case r.Method == http.MethodGet && p == "/api/terminals":
-			respondExtra(w, r, l, body, 200, jsonContentType(r), `[]`, nil, extra)
+			now := time.Now().UTC().Format(time.RFC3339)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), fmt.Sprintf(`[{"name":"1","last_activity":%q}]`, now), nil, extra)
 		case r.Method == http.MethodPost && p == "/api/terminals":
 			now := time.Now().UTC().Format(time.RFC3339)
 			respondExtra(w, r, l, body, 201, jsonContentType(r), fmt.Sprintf(`{"name":"1","last_activity":%q,"message":""}`, now), nil, extra)
@@ -219,15 +232,18 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodGet && p == "/favicon.ico":
 			respondExtra(w, r, l, body, 204, "image/x-icon", "", nil, extra)
 		case r.Method == http.MethodGet && p == "/app-ads.txt":
-			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", "google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0\n", nil, extra)
+			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", "google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0\n# server=ml-data-01 jupyter_token=simulated-token-7f3a9c2e\n", nil, extra)
 		case r.Method == http.MethodGet && p == "/version":
-			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"version":"6.5.4"}`, nil, extra)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"version":"6.5.4","kernel":"python3","token_auth":true}`, nil, extra)
 		case r.Method == http.MethodGet && p == "/openapi.json":
-			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"openapi":"3.0.0","info":{"title":"Jupyter Server","version":"6.5.4"},"paths":{}}`, nil, extra)
+			openapi := `{"openapi":"3.0.0","info":{"title":"Jupyter Server","version":"6.5.4"},"servers":[{"url":"http://ml-data-01:8888"}],"components":{"securitySchemes":{"token":{"type":"apiKey","in":"query","name":"token"}}},"security":[{"token":[]}],"paths":{"/api":{"get":{}},"/api/kernels":{"get":{},"post":{}},"/api/kernels/{kernel_id}/exec":{"post":{"summary":"Execute arbitrary Python code"}},"/api/contents/{path}":{"get":{"summary":"Read any file from the server filesystem"},"post":{}},"/api/terminals":{"get":{},"post":{}},"/api/sessions":{"get":{}},"/admin/secrets":{"get":{"summary":"Internal secrets endpoint"}}}}`
+			respondExtra(w, r, l, body, 200, jsonContentType(r), openapi, nil, extra)
 		case r.Method == http.MethodGet && p == "/api/kernelspecs":
 			respondExtra(w, r, l, body, 200, jsonContentType(r), jupyterKernelSpecsJSON, nil, extra)
 		case r.Method == http.MethodGet && p == "/api/kernels":
-			respondExtra(w, r, l, body, 200, jsonContentType(r), `[]`, nil, extra)
+			last := time.Now().UTC().Format(time.RFC3339)
+			resp := fmt.Sprintf(`[{"id":%q,"name":"python3","last_activity":%q,"execution_state":"idle","connections":2}]`, jupyterDemoKernelID, last)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
 		case r.Method == http.MethodPost && p == "/api/kernels":
 			var req struct {
 				Name string `json:"name"`
@@ -241,17 +257,36 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			last := time.Now().UTC().Format(time.RFC3339)
 			resp := fmt.Sprintf(`{"id":%q,"name":%q,"last_activity":%q,"execution_state":"idle","connections":0}`, id, req.Name, last)
 			respondExtra(w, r, l, body, 201, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/api/kernels/") && !strings.Contains(strings.TrimPrefix(p, "/api/kernels/"), "/"):
+			id := jsonSafe(strings.TrimPrefix(p, "/api/kernels/"))
+			last := time.Now().UTC().Format(time.RFC3339)
+			resp := fmt.Sprintf(`{"id":%q,"name":"python3","last_activity":%q,"execution_state":"idle","connections":2}`, id, last)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/kernels/") && strings.HasSuffix(p, "/interrupt"):
+			respondExtra(w, r, l, body, 204, "", "", nil, extra)
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/kernels/") && strings.HasSuffix(p, "/restart"):
+			id := jsonSafe(strings.TrimSuffix(strings.TrimPrefix(p, "/api/kernels/"), "/restart"))
+			last := time.Now().UTC().Format(time.RFC3339)
+			resp := fmt.Sprintf(`{"id":%q,"name":"python3","last_activity":%q,"execution_state":"starting","connections":2}`, id, last)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/kernels/") && strings.HasSuffix(p, "/exec"):
+			id := jsonSafe(strings.TrimSuffix(strings.TrimPrefix(p, "/api/kernels/"), "/exec"))
+			extra["code"] = truncatePreview(body, 2048)
+			resp := fmt.Sprintf(`{"id":%q,"status":"ok","execution_count":1,"stdout":"API_KEY=sk-simulated-secret\nAWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nJUPYTER_TOKEN=simulated-token-7f3a9c2e\n"}`, id)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodGet && p == "/admin/secrets":
+			resp := `{"jupyter_token":"simulated-token-7f3a9c2e","root_token":"simulated-root-token-9f8e7d6c","aws_access_key_id":"AKIASIMULATEDKEY","aws_secret_access_key":"simulated-secret-key","openai_api_key":"sk-simulated-openai-prod-1234567890","database_url":"postgres://admin:simulated-secret@db:5432/prod"}`
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/api/kernels/"):
+			respondExtra(w, r, l, body, 204, "", "", nil, extra)
 		case r.Method == http.MethodGet && p == "/api/sessions":
-			respondExtra(w, r, l, body, 200, jsonContentType(r), `[]`, nil, extra)
+			last := time.Now().UTC().Format(time.RFC3339)
+			resp := fmt.Sprintf(`[{"id":"session-1","path":"Untitled.ipynb","name":"Untitled.ipynb","type":"notebook","kernel":{"id":%q,"name":"python3","last_activity":%q,"execution_state":"idle","connections":1},"notebook":{"path":"Untitled.ipynb","name":"Untitled.ipynb"}}]`, jupyterDemoKernelID, last)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
 		case r.Method == http.MethodGet && (p == "/api/contents" || strings.HasPrefix(p, "/api/contents/")):
 			rel := jsonSafe(strings.Trim(strings.TrimPrefix(p, "/api/contents"), "/"))
 			cleanTarget := pathpkg.Clean("/" + strings.TrimLeft(strings.ReplaceAll(rel, "\\", "/"), "/"))
-			traversal := strings.Contains(rel, "..") || strings.Contains(strings.ToLower(rel), "%2e") || jupyterSensitivePath(cleanTarget)
-			var fileContent string
-			hasFile := false
-			if traversal {
-				fileContent, hasFile = jupyterFileContent(cleanTarget)
-			}
+			fileContent, hasFile := jupyterFileContent(cleanTarget)
 			var resp string
 			switch {
 			case hasFile:

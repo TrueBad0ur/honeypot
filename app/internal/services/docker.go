@@ -2,6 +2,7 @@ package services
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 
 	"ssh-honeypot/internal/servicelog"
 )
+
+const dockerEventJSON = `{"Type":"container","Action":"start","Actor":{"ID":"9f3b2c1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b","Attributes":{"image":"nginx:1.25","name":"web","privileged":"true"}},"scope":"local","time":1760767000}` + "\n"
 
 const dockerVersionJSON = `{"Platform":{"Name":"Docker Engine - Community"},"Components":[{"Name":"Engine","Version":"26.1.5","Details":{"ApiVersion":"1.45","Arch":"amd64","BuildTime":"2026-01-15T10:00:00.000000000+00:00","Experimental":"false","GitCommit":"411e817","GoVersion":"go1.21.13","KernelVersion":"6.1.0-21-amd64","MinAPIVersion":"1.12","Os":"linux"}}],"Version":"26.1.5","ApiVersion":"1.45","MinAPIVersion":"1.12","GitCommit":"411e817","GoVersion":"go1.21.13","Os":"linux","Arch":"amd64","KernelVersion":"6.1.0-21-amd64","BuildTime":"2026-01-15T10:00:00.000000000+00:00"}`
 
@@ -95,7 +98,7 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 
 		switch {
 		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/" || p == ""):
-			respBody := `{"message":"Docker Engine API","version":"26.1.5","api_version":"1.45"}`
+			respBody := `{"message":"Docker Engine API","version":"26.1.5","api_version":"1.45","auth":"disabled","containers":2,"endpoints":["/containers/json","/images/json","/secrets","/swarm","/events"]}`
 			if r.Method == http.MethodHead {
 				respBody = ""
 			}
@@ -136,6 +139,12 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 				if err == nil {
 					l.logRequest(r, body, 101, "", extra)
 					_, _ = buf.WriteString("HTTP/1.1 101 UPGRADED\r\nApi-Version: 1.45\r\nDocker-Experimental: false\r\nOstype: linux\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+					stream := "root@9f3b2c1d4e5f:/# id\r\nuid=0(root) gid=0(root) groups=0(root)\r\nroot@9f3b2c1d4e5f:/# cat /run/secrets/db_password\r\nsimulated-db-password\r\n"
+					frame := make([]byte, 8+len(stream))
+					frame[0] = 1
+					binary.BigEndian.PutUint32(frame[4:8], uint32(len(stream)))
+					copy(frame[8:], stream)
+					_, _ = buf.Write(frame)
 					_ = buf.Flush()
 					_ = conn.Close()
 					return
@@ -207,7 +216,7 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodPost && p == "/auth":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"Status":"Login Succeeded","IdentityToken":"simulated-token"}`, headers)
 		case r.Method == http.MethodGet && p == "/events":
-			respond(w, r, l, body, 200, jsonContentType(r), "", headers)
+			respond(w, r, l, body, 200, jsonContentType(r), dockerEventJSON, headers)
 		default:
 			respond(w, r, l, body, 404, jsonContentType(r), `{"message":"page not found"}`, headers)
 		}

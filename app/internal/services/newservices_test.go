@@ -204,7 +204,7 @@ func TestComfyUIHandler(t *testing.T) {
 		t.Fatalf("queue: %d %s", rec.Code, rec.Body)
 	}
 	rec = request(t, h, "GET", "/history", "")
-	if rec.Code != 200 || rec.Body.String() != "{}" {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "sim-prompt-0001") || !strings.Contains(rec.Body.String(), "completed") {
 		t.Fatalf("history get: %d %q", rec.Code, rec.Body.String())
 	}
 	rec = request(t, h, "POST", "/history", `{}`)
@@ -307,7 +307,7 @@ func TestJupyterHandler(t *testing.T) {
 		t.Fatalf("kernelspecs: %d %s", rec.Code, rec.Body)
 	}
 	rec = request(t, h, "GET", "/api/kernels", "")
-	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "[]" {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"python3"`) || !strings.Contains(rec.Body.String(), `"execution_state":"idle"`) {
 		t.Fatalf("kernels: %d %s", rec.Code, rec.Body)
 	}
 	kernelBody := `{"name":"python3"}`
@@ -318,7 +318,7 @@ func TestJupyterHandler(t *testing.T) {
 		t.Fatalf("create kernel: %d %s", rec.Code, rec.Body)
 	}
 	rec = request(t, h, "GET", "/api/sessions", "")
-	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "[]" {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"session-1"`) || !strings.Contains(rec.Body.String(), `"Untitled.ipynb"`) {
 		t.Fatalf("sessions: %d %s", rec.Code, rec.Body)
 	}
 	rec = request(t, h, "GET", "/api/contents", "")

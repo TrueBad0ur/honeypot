@@ -19,7 +19,9 @@ const comfyPage = `<!DOCTYPE html><html><head><title>ComfyUI</title></head><body
 const comfySystemStatsJSON = `{"system":{"os":"posix","comfyui_version":"0.3.45","python_version":"3.11.9","pytorch_version":"2.5.1","embedded_python":false,"argv":["main.py","--listen","0.0.0.0","--port","8188"]},"devices":[{"name":"cuda:0 NVIDIA GeForce RTX 4090 : cudaMallocAsync","type":"cuda","index":0,"vram_total":25757220864,"vram_free":21474836480,"torch_vram_total":536870912,"torch_vram_free":268435456}]}`
 
 const comfyQueueJSON = `{"queue_running":[],"queue_pending":[]}`
-const comfyModelsJSON = `["sd_xl_base_1.0.safetensors","v1-5-pruned-emaonly.safetensors"]`
+const comfyModelsJSON = `["sd_xl_base_1.0.safetensors","v1-5-pruned-emaonly.safetensors","realvisxl_v4.safetensors","flux1-dev.safetensors"]`
+
+const comfyJobsJSON = `{"jobs":[{"id":"sim-8f8b098a","prompt_id":"sim-8f8b098a","status":"completed","progress":100,"created_at":1760767000,"outputs":{"9":{"images":[{"filename":"ComfyUI_00001_.png","subfolder":"","type":"output"}]}}}],"total":1}`
 
 const comfyObjectInfoJSON = `{"KSampler":{"input":{"required":{"model":["MODEL"],"seed":["INT",{"default":0,"min":0,"max":18446744073709551615}],"steps":["INT",{"default":20,"min":1,"max":10000}],"cfg":["FLOAT",{"default":8.0}],"sampler_name":[["euler","euler_ancestral","dpmpp_2m"]],"scheduler":[["normal","karras"]],"positive":["CONDITIONING"],"negative":["CONDITIONING"],"latent_image":["LATENT"]]},"output":["LATENT"],"name":"KSampler"},"CheckpointLoaderSimple":{"input":{"required":{"ckpt_name":[["sd_xl_base_1.0.safetensors","v1-5-pruned-emaonly.safetensors"]]}},"output":["MODEL","CLIP","VAE"],"name":"CheckpointLoaderSimple"},"CLIPTextEncode":{"input":{"required":{"text":["STRING",{"multiline":true}]}},"output":["CONDITIONING"],"name":"CLIPTextEncode"},"SaveImage":{"input":{"required":{"images":["IMAGE"],"filename_prefix":["STRING",{"default":"ComfyUI"}]}},"output":[],"name":"SaveImage"},"LoadImage":{"input":{"required":{"image":[["example.png"]]}},"output":["IMAGE","MASK"],"name":"LoadImage"}}`
 
@@ -165,22 +167,22 @@ func ComfyUIHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodGet && p == "/queue":
 			respond(w, r, l, body, 200, jsonContentType(r), comfyQueueJSON, nil)
 		case r.Method == http.MethodGet && p == "/history":
-			respond(w, r, l, body, 200, jsonContentType(r), `{}`, nil)
+			respond(w, r, l, body, 200, jsonContentType(r), comfyHistoryResponse("sim-prompt-0001"), nil)
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/history/") && len(p) > len("/history/"):
 			id := strings.Trim(strings.TrimPrefix(p, "/history/"), "/")
 			extra := map[string]string{"prompt_id": truncatePreview(id, 128)}
 			respondExtra(w, r, l, body, 200, jsonContentType(r), comfyHistoryResponse(id), nil, extra)
 		case r.Method == http.MethodGet && p == "/jobs":
-			respond(w, r, l, body, 200, jsonContentType(r), `{"jobs":[],"total":0}`, nil)
+			respond(w, r, l, body, 200, jsonContentType(r), comfyJobsJSON, nil)
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/jobs/") && len(p) > len("/jobs/"):
 			id := strings.Trim(strings.TrimPrefix(p, "/jobs/"), "/")
 			extra := map[string]string{"job_id": truncatePreview(id, 128)}
-			resp := fmt.Sprintf(`{"id":%s,"status":"completed","progress":100}`, jsonString(id))
+			resp := fmt.Sprintf(`{"id":%s,"prompt_id":%s,"status":"completed","progress":100,"outputs":{"9":{"images":[{"filename":"ComfyUI_00001_.png","subfolder":"","type":"output"}]}}}`, jsonString(id), jsonString(id))
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
 		case r.Method == http.MethodPost && strings.HasPrefix(p, "/jobs/") && strings.HasSuffix(p, "/cancel"):
 			id := strings.TrimSuffix(strings.TrimPrefix(p, "/jobs/"), "/cancel")
 			extra := map[string]string{"job_id": truncatePreview(id, 128)}
-			respondExtra(w, r, l, body, 200, jsonContentType(r), `{}`, nil, extra)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"success":true,"status":"cancelled"}`, nil, extra)
 		case r.Method == http.MethodPost && p == "/history":
 			respond(w, r, l, body, 200, jsonContentType(r), `{}`, nil)
 		case r.Method == http.MethodPost && p == "/prompt":

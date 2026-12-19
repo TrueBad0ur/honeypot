@@ -13,7 +13,9 @@ const jenkinsPage = `<!DOCTYPE html><html><head><title>Dashboard [Jenkins]</titl
 
 const jenkinsConsolePage = `<!DOCTYPE html><html><head><title>Script Console [Jenkins]</title></head><body><div id="main-panel"><h1>Script Console</h1><textarea name="script" rows="20" cols="80"></textarea><form method="post" action="/script"><textarea name="script"></textarea><button>Run</button></form></div></body></html>`
 
-const jenkinsLoginPage = `<!DOCTYPE html><html><head><title>Sign in [Jenkins]</title></head><body><form method="post" action="j_spring_security_check"><input name="j_username" id="j_username"><input name="j_password" id="j_password" type="password"><button id="yui-gen1-button">Sign in</button></form></body></html>`
+const jenkinsLoginPage = `<!DOCTYPE html><html><head><title>Sign in [Jenkins]</title></head><body><form method="post" action="j_spring_security_check"><input name="j_username" id="j_username" value="admin"><input name="j_password" id="j_password" type="password"><button id="yui-gen1-button">Sign in</button></form><p>Default credentials: admin / admin</p><!-- initial admin password: admin-simulated-token --></body></html>`
+
+const jenkinsOpenAPIJSON = `{"openapi":"3.0.0","info":{"title":"Jenkins REST API","version":"2.492.1"},"paths":{"/script":{"get":{"summary":"Groovy script console"},"post":{"summary":"Execute Groovy script as admin"}},"/scriptText":{"post":{"summary":"Execute Groovy and return text output"}},"/api/json":{"get":{}},"/crumbIssuer/api/json":{"get":{}},"/job/prod-deploy/build":{"post":{"summary":"Trigger deployment job"}},"/job/prod-deploy/config.xml":{"get":{"summary":"Read job configuration and secrets"}}}}`
 
 func jenkinsFormValue(body, key string) string {
 	if vals, err := url.ParseQuery(body); err == nil {
@@ -90,6 +92,8 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, jsonContentType(r), `{"crumb":"a1b2c3d4e5f6","crumbRequestField":"Jenkins-Crumb"}`, headers)
 		case r.Method == http.MethodGet && (routePath == "/api/json" || routePath == "/api" || routePath == "/api/"):
 			respond(w, r, l, body, 200, jsonContentType(r), `{"_class":"hudson.model.Hudson","mode":"NORMAL","nodeName":"","numExecutors":2,"quietingDown":false,"jobs":[{"name":"prod-deploy","url":"http://127.0.0.1:8080/job/prod-deploy/","color":"blue"}]}`, headers)
+		case r.Method == http.MethodGet && routePath == "/openapi.json":
+			respond(w, r, l, body, 200, jsonContentType(r), jenkinsOpenAPIJSON, headers)
 		case r.Method == http.MethodGet && routePath == "/version":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"version":"2.492.1"}`, headers)
 		case r.Method == http.MethodGet && routePath == "/favicon.ico":
