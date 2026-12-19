@@ -107,7 +107,3 @@ Defaults: Ollama `11434`, Docker `2375`, Jenkins `8080`, Kubernetes API `6443`, 
 - Emulates bot-relevant commands (`uname` with flags, `cat /etc/*`, `/proc/*`, `/sys/*`, `free`, `df`, `lscpu`, `lspci`, `nvidia-smi` incl. GPU query pipelines, `systemd-detect-virt`, `crontab`, `ps`, `ss`, `ip`, `wget`/`curl` with real URL/`-O`/quiet flags, `sudo`/`sh -c`, write-tests, `busybox` and more).
 - Shell parsing supports `;`, `&&`, `||`, pipes `|` with `grep`/`egrep`/`awk`/`head`/`tail`/`cut`/`tr`/`sort`/`uniq`/`wc`/`sed`/`base64 -d`, redirections, `echo -e` hex/octal escapes (e.g. `echo -e "\x6F\x6B"` → `ok`) and recursive `sudo`/`sh -c`/decoded base64 scripts.
 - Accepts password, public key and keyboard-interactive auth; records credentials, key fingerprint/authorized key, client version and commands.
-
-## Offline viewer
-
-`viewer/index.html` is the original offline viewer: open it in a browser and select `honeypot.db` to inspect logins, commands, sessions and artifacts directly from the SQLite file.

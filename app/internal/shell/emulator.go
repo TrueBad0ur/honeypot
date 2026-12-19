@@ -10,22 +10,8 @@ import (
 	"strings"
 )
 
-// SplitBySemicolonOutsideQuotes splits by ";" only when not inside single or double quotes.
-func SplitBySemicolonOutsideQuotes(s string) []string {
-	return splitOutsideQuotes(s, false, false)
-}
-
-// SplitCommandLine splits by ";", "&&", "||" and "|" outside quotes.
-func SplitCommandLine(s string) []string {
-	return splitOutsideQuotes(s, true, true)
-}
-
-// SplitCommandSegments splits by ";", "&&" and "||" outside quotes, preserving pipes.
-func SplitCommandSegments(s string) []string {
-	return splitOutsideQuotes(s, false, true)
-}
-
-func splitOutsideQuotes(s string, pipes bool, andOr bool) []string {
+// splitCommandSegments splits by ";", "&&" and "||" outside quotes, preserving pipes.
+func splitCommandSegments(s string) []string {
 	var result []string
 	var current strings.Builder
 	inSingle, inDouble := false, false
@@ -56,7 +42,7 @@ func splitOutsideQuotes(s string, pipes bool, andOr bool) []string {
 				current.WriteByte(c)
 			}
 		case '&':
-			if andOr && !inSingle && !inDouble && i+1 < len(s) && s[i+1] == '&' {
+			if !inSingle && !inDouble && i+1 < len(s) && s[i+1] == '&' {
 				i++
 				result = append(result, current.String())
 				current.Reset()
@@ -64,18 +50,8 @@ func splitOutsideQuotes(s string, pipes bool, andOr bool) []string {
 				current.WriteByte(c)
 			}
 		case '|':
-			if !inSingle && !inDouble {
-				double := i+1 < len(s) && s[i+1] == '|'
-				if double {
-					if !andOr {
-						current.WriteByte(c)
-						continue
-					}
-					i++
-				} else if !pipes {
-					current.WriteByte(c)
-					continue
-				}
+			if !inSingle && !inDouble && i+1 < len(s) && s[i+1] == '|' {
+				i++
 				result = append(result, current.String())
 				current.Reset()
 			} else {
@@ -283,7 +259,7 @@ func emulateCommandDepth(line, username, hostname string, p Persona, depth int) 
 	}
 	var out strings.Builder
 	for _, ln := range strings.Split(line, "\n") {
-		for _, seg := range SplitCommandSegments(ln) {
+		for _, seg := range splitCommandSegments(ln) {
 			seg = strings.TrimSpace(seg)
 			if seg == "" {
 				continue
