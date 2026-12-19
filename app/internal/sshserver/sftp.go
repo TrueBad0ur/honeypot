@@ -203,7 +203,7 @@ func (s *Server) handleSFTP(sess ssh.Session) {
 				if len(preview) > 2048 {
 					preview = preview[:2048]
 				}
-				s.logUploadData(sess, up.path, "sftp", int64(len(data)), hex.EncodeToString(sum[:]), data, preview)
+				s.logUploadData(sess, up.path, "sftp", int64(len(data)), hex.EncodeToString(sum[:]), data, preview, "")
 				delete(handles, h)
 			}
 			delete(dirHandles, h)

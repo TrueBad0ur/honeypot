@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +27,8 @@ const (
 	maxSharedUploadsPerIP = 128
 	maxSharedUploadBytes  = 64 << 10
 	maxSharedUploadIPs    = 256
+	maxStoredUploadBytes  = 64 << 20
+	uploadStoreDir        = "uploads"
 )
 
 func (s *Server) rememberUpload(ip, path, content string) {
@@ -68,29 +73,118 @@ func (s *Server) rememberUpload(ip, path, content string) {
 	}
 }
 
-func (s *Server) logUploadData(sess ssh.Session, filename, source string, totalSize int64, shaHex string, full, preview []byte) {
+type uploadManifestEntry struct {
+	Time     int64  `json:"time"`
+	RemoteIP string `json:"remote_ip"`
+	Source   string `json:"source"`
+	Filename string `json:"filename"`
+	File     string `json:"file"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
+}
+
+func (s *Server) saveUpload(remoteIP, filename, source, shaHex string, size int64, tmpPath string, data []byte) string {
+	if s == nil || s.log == nil || shaHex == "" || size <= 0 || size > maxStoredUploadBytes {
+		return ""
+	}
+	baseDir := filepath.Join(s.log.Dir(), "files")
+	dir := filepath.Join(baseDir, uploadStoreDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	target := filepath.Join(dir, shaHex)
+	rel := filepath.Join(uploadStoreDir, shaHex)
+	if st, err := os.Stat(target); err == nil && st.Size() == size {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+		return rel
+	}
+	tmp := tmpPath
+	createdTemp := false
+	if tmp == "" {
+		if len(data) == 0 {
+			return ""
+		}
+		f, err := os.CreateTemp(dir, ".upload-*")
+		if err != nil {
+			return ""
+		}
+		tmp = f.Name()
+		createdTemp = true
+		_ = f.Chmod(0o600)
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+			return ""
+		}
+		if err := f.Close(); err != nil {
+			_ = os.Remove(tmp)
+			return ""
+		}
+	}
+	if createdTemp {
+		defer func() { _ = os.Remove(tmp) }()
+	}
+	_ = os.Chmod(tmp, 0o600)
+	if err := os.Rename(tmp, target); err != nil {
+		if st, statErr := os.Stat(target); statErr == nil && st.Size() == size {
+			return rel
+		}
+		return ""
+	}
+	_ = os.Chmod(target, 0o600)
+	entry := uploadManifestEntry{
+		Time:     time.Now().Unix(),
+		RemoteIP: remoteIP,
+		Source:   source,
+		Filename: filename,
+		File:     filepath.ToSlash(rel),
+		SHA256:   shaHex,
+		Size:     size,
+	}
+	if line, err := json.Marshal(entry); err == nil {
+		if f, err := os.OpenFile(filepath.Join(dir, "_uploads.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.Write(append(line, '\n'))
+			_ = f.Close()
+		}
+	}
+	return rel
+}
+
+func (s *Server) logUploadData(sess ssh.Session, filename, source string, totalSize int64, shaHex string, full, preview []byte, tmpPath string) {
 	if len(preview) > 2048 {
 		preview = preview[:2048]
+	}
+	ip := remoteIP(sess.RemoteAddr())
+	var saveData []byte
+	if source != "scp" || totalSize <= maxUploadCapture {
+		saveData = full
+	}
+	storedRel := s.saveUpload(ip, filename, source, shaHex, totalSize, tmpPath, saveData)
+	extra := map[string]string{
+		"username":   sess.User(),
+		"session_id": sess.Context().SessionID(),
+		"filename":   filename,
+		"size":       strconv.FormatInt(totalSize, 10),
+		"sha256":     shaHex,
+		"source":     source,
+	}
+	if storedRel != "" {
+		extra["stored_file"] = filepath.ToSlash(filepath.Join("files", storedRel))
 	}
 	body := printableUploadPreview(preview)
 	ev := servicelog.Event{
 		Time:     time.Now().Unix(),
 		Service:  "ssh",
-		RemoteIP: remoteIP(sess.RemoteAddr()),
+		RemoteIP: ip,
 		Protocol: "ssh",
 		ConnID:   s.connIDFor(sess.RemoteAddr()),
 		Method:   "upload",
 		Path:     filename,
 		Status:   200,
 		Body:     body,
-		Extra: map[string]string{
-			"username":   sess.User(),
-			"session_id": sess.Context().SessionID(),
-			"filename":   filename,
-			"size":       strconv.FormatInt(totalSize, 10),
-			"sha256":     shaHex,
-			"source":     source,
-		},
+		Extra:    extra,
 		Artifacts: []loot.Artifact{{
 			Type:    "uploaded_file",
 			Value:   filename,
@@ -187,6 +281,28 @@ func (s *Server) handleSCP(sess ssh.Session, raw string) {
 		h := sha256.New()
 		var full []byte
 		var preview []byte
+		var tmpFile *os.File
+		var tmpPath string
+		if size > 0 && size <= maxStoredUploadBytes && s.log != nil {
+			dir := filepath.Join(s.log.Dir(), "files", uploadStoreDir)
+			if err := os.MkdirAll(dir, 0o700); err == nil {
+				if f, err := os.CreateTemp(dir, ".upload-*"); err == nil {
+					_ = f.Chmod(0o600)
+					tmpFile = f
+					tmpPath = f.Name()
+				}
+			}
+		}
+		cleanupTmp := func() {
+			if tmpFile != nil {
+				_ = tmpFile.Close()
+				tmpFile = nil
+			}
+			if tmpPath != "" {
+				_ = os.Remove(tmpPath)
+				tmpPath = ""
+			}
+		}
 		remaining := size
 		buf := make([]byte, 32<<10)
 		for remaining > 0 {
@@ -211,14 +327,33 @@ func (s *Server) handleSCP(sess ssh.Session, raw string) {
 					}
 					full = append(full, buf[:need]...)
 				}
+				if tmpFile != nil {
+					if _, werr := tmpFile.Write(buf[:read]); werr != nil {
+						_ = tmpFile.Close()
+						tmpFile = nil
+						_ = os.Remove(tmpPath)
+						tmpPath = ""
+					}
+				}
 				remaining -= int64(read)
 			}
 			if rerr != nil {
+				cleanupTmp()
 				return
 			}
 		}
+		if tmpFile != nil {
+			if err := tmpFile.Close(); err != nil {
+				_ = os.Remove(tmpPath)
+				tmpPath = ""
+			}
+			tmpFile = nil
+		}
 		ack, aerr := rd.ReadByte()
 		if aerr != nil || ack != 0 {
+			if tmpPath != "" {
+				_ = os.Remove(tmpPath)
+			}
 			if aerr == nil {
 				_, _ = sess.Write([]byte{1})
 			}
@@ -235,6 +370,10 @@ func (s *Server) handleSCP(sess ssh.Session, raw string) {
 		if size <= maxUploadCapture {
 			captured = full
 		}
-		s.logUploadData(sess, finalName, "scp", size, hex.EncodeToString(h.Sum(nil)), captured, preview)
+		shaHex := hex.EncodeToString(h.Sum(nil))
+		s.logUploadData(sess, finalName, "scp", size, shaHex, captured, preview, tmpPath)
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
 	}
 }

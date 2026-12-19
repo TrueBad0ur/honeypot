@@ -92,7 +92,7 @@ func cleanupTempFiles(baseDir string) {
 			continue
 		}
 		for _, n := range names {
-			if strings.HasPrefix(n.Name(), ".download-") || strings.HasPrefix(n.Name(), ".copy-") {
+			if strings.HasPrefix(n.Name(), ".download-") || strings.HasPrefix(n.Name(), ".copy-") || strings.HasPrefix(n.Name(), ".upload-") {
 				_ = os.Remove(filepath.Join(dir, n.Name()))
 			}
 		}
