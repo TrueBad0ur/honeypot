@@ -1,22 +1,31 @@
 package shell
 
 import (
+	"encoding/base64"
 	"fmt"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 )
 
-// SplitBySemicolonOutsideQuotes splits by ";" only when not inside single or double quotes
-// (e.g. sed 's/^ *//;s/ *$//' stays one segment).
+// SplitBySemicolonOutsideQuotes splits by ";" only when not inside single or double quotes.
 func SplitBySemicolonOutsideQuotes(s string) []string {
-	return splitOutsideQuotes(s, false)
+	return splitOutsideQuotes(s, false, false)
 }
 
-// SplitCommandLine splits a shell line by ";", "&&", "||" and "|" outside quotes.
+// SplitCommandLine splits by ";", "&&", "||" and "|" outside quotes.
 func SplitCommandLine(s string) []string {
-	return splitOutsideQuotes(s, true)
+	return splitOutsideQuotes(s, true, true)
 }
 
-func splitOutsideQuotes(s string, operators bool) []string {
+// SplitCommandSegments splits by ";", "&&" and "||" outside quotes, preserving pipes.
+func SplitCommandSegments(s string) []string {
+	return splitOutsideQuotes(s, false, true)
+}
+
+func splitOutsideQuotes(s string, pipes bool, andOr bool) []string {
 	var result []string
 	var current strings.Builder
 	inSingle, inDouble := false, false
@@ -34,11 +43,10 @@ func splitOutsideQuotes(s string, operators bool) []string {
 			}
 			current.WriteByte(c)
 		case '\\':
+			current.WriteByte(c)
 			if i+1 < len(s) {
-				current.WriteByte(s[i+1])
 				i++
-			} else {
-				current.WriteByte(c)
+				current.WriteByte(s[i])
 			}
 		case ';':
 			if !inSingle && !inDouble {
@@ -47,9 +55,66 @@ func splitOutsideQuotes(s string, operators bool) []string {
 			} else {
 				current.WriteByte(c)
 			}
-		case '&', '|':
-			if operators && !inSingle && !inDouble {
-				if i+1 < len(s) && s[i+1] == c {
+		case '&':
+			if andOr && !inSingle && !inDouble && i+1 < len(s) && s[i+1] == '&' {
+				i++
+				result = append(result, current.String())
+				current.Reset()
+			} else {
+				current.WriteByte(c)
+			}
+		case '|':
+			if !inSingle && !inDouble {
+				double := i+1 < len(s) && s[i+1] == '|'
+				if double {
+					if !andOr {
+						current.WriteByte(c)
+						continue
+					}
+					i++
+				} else if !pipes {
+					current.WriteByte(c)
+					continue
+				}
+				result = append(result, current.String())
+				current.Reset()
+			} else {
+				current.WriteByte(c)
+			}
+		default:
+			current.WriteByte(c)
+		}
+	}
+	result = append(result, current.String())
+	return result
+}
+
+func splitPipes(s string) []string {
+	var result []string
+	var current strings.Builder
+	inSingle, inDouble := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+			current.WriteByte(c)
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+			current.WriteByte(c)
+		case '\\':
+			current.WriteByte(c)
+			if i+1 < len(s) {
+				i++
+				current.WriteByte(s[i])
+			}
+		case '|':
+			if !inSingle && !inDouble {
+				if i+1 < len(s) && s[i+1] == '|' {
 					i++
 				}
 				result = append(result, current.String())
@@ -65,319 +130,815 @@ func splitOutsideQuotes(s string, operators bool) []string {
 	return result
 }
 
-// EmulateCommand returns fake OS output for bot commands. Splits by newlines and
-// shell operators (;, &&, ||, |) outside quotes and emulates each segment.
+// splitArgs splits a command line into arguments, honoring single and double quotes.
+func splitArgs(s string) []string {
+	var args []string
+	var cur strings.Builder
+	inSingle, inDouble := false, false
+	hasToken := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			} else {
+				cur.WriteByte(c)
+			}
+			continue
+		}
+		if inDouble {
+			if c == '"' {
+				inDouble = false
+			} else if c == '\\' && i+1 < len(s) && strings.ContainsRune("\"\\$`\n", rune(s[i+1])) {
+				i++
+				cur.WriteByte(s[i])
+			} else {
+				cur.WriteByte(c)
+			}
+			continue
+		}
+		switch c {
+		case ' ', '\t':
+			if hasToken {
+				args = append(args, cur.String())
+				cur.Reset()
+				hasToken = false
+			}
+		case '\'':
+			inSingle = true
+			hasToken = true
+		case '"':
+			inDouble = true
+			hasToken = true
+		case '\\':
+			if i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+			}
+			hasToken = true
+		default:
+			cur.WriteByte(c)
+			hasToken = true
+		}
+	}
+	if hasToken {
+		args = append(args, cur.String())
+	}
+	return args
+}
+
+func stripRedirects(seg string) (string, bool) {
+	var b strings.Builder
+	discard := false
+	inSingle, inDouble := false, false
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if inSingle {
+			b.WriteByte(c)
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			b.WriteByte(c)
+			if c == '\\' && i+1 < len(seg) {
+				i++
+				b.WriteByte(seg[i])
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+			b.WriteByte(c)
+		case '"':
+			inDouble = true
+			b.WriteByte(c)
+		case '\\':
+			b.WriteByte(c)
+			if i+1 < len(seg) {
+				i++
+				b.WriteByte(seg[i])
+			}
+		case '>':
+			out := b.String()
+			stderr := false
+			if len(out) > 0 && out[len(out)-1] == '2' && (len(out) == 1 || out[len(out)-2] == ' ') {
+				stderr = true
+				b.Reset()
+				b.WriteString(out[:len(out)-1])
+			} else if len(out) > 0 && out[len(out)-1] == '1' && (len(out) == 1 || out[len(out)-2] == ' ') {
+				b.Reset()
+				b.WriteString(out[:len(out)-1])
+			}
+			if i+1 < len(seg) && seg[i+1] == '>' {
+				i++
+			}
+			if i+1 < len(seg) && seg[i+1] == '&' {
+				i += 2
+				for i < len(seg) && seg[i] != ' ' && seg[i] != '\t' {
+					i++
+				}
+				i--
+				continue
+			}
+			i++
+			for i < len(seg) && (seg[i] == ' ' || seg[i] == '\t') {
+				i++
+			}
+			for i < len(seg) && seg[i] != ' ' && seg[i] != '\t' {
+				if seg[i] == '\'' || seg[i] == '"' {
+					q := seg[i]
+					i++
+					for i < len(seg) && seg[i] != q {
+						i++
+					}
+				}
+				if i < len(seg) {
+					i++
+				}
+			}
+			i--
+			if !stderr {
+				discard = true
+			}
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return strings.TrimSpace(b.String()), discard
+}
+
+// EmulateCommand returns fake OS output for bot commands.
 func EmulateCommand(line, username, hostname string, p Persona) string {
+	return emulateCommandDepth(line, username, hostname, p, 0)
+}
+
+func emulateCommandDepth(line, username, hostname string, p Persona, depth int) string {
+	if depth > 4 {
+		return ""
+	}
 	var out strings.Builder
-	lines := strings.Split(line, "\n")
-	for _, ln := range lines {
-		segments := SplitCommandLine(ln)
-		for _, seg := range segments {
+	for _, ln := range strings.Split(line, "\n") {
+		for _, seg := range SplitCommandSegments(ln) {
 			seg = strings.TrimSpace(seg)
 			if seg == "" {
 				continue
 			}
-			parts := strings.Fields(seg)
-			if len(parts) == 0 {
-				continue
-			}
-			// Strip leading environment assignments (FOO=bar cmd ...).
-			for len(parts) > 0 && strings.Contains(parts[0], "=") && !strings.HasPrefix(parts[0], "=") {
-				seg = strings.TrimSpace(strings.TrimPrefix(seg, parts[0]))
-				parts = strings.Fields(seg)
-			}
-			if len(parts) == 0 {
-				continue
-			}
-			cmd := parts[0]
-			if cmd == "for" || cmd == "do" || cmd == "done" || cmd == "if" || cmd == "then" || cmd == "fi" || cmd == "else" || cmd == "break" || cmd == "export" {
-				continue
-			}
-			if cmd == "busybox" && len(parts) > 1 {
-				seg = strings.TrimSpace(strings.TrimPrefix(seg, cmd))
-				parts = strings.Fields(seg)
-				if len(parts) == 0 {
-					continue
-				}
-				cmd = parts[0]
-			}
-			rest := strings.TrimSpace(strings.TrimPrefix(seg, cmd))
-			rawCmd := cmd
-			if !strings.HasPrefix(cmd, ".") {
-				if i := strings.LastIndex(cmd, "/"); i >= 0 {
-					cmd = cmd[i+1:]
-				}
-			}
-
-			switch cmd {
-			case "exit", "cd", "chmod", "chown", "rm", "history", "sleep", "mv", "cp",
-				"mkdir", "rmdir", "touch", "export", "unset", "ulimit", "sync", "clear",
-				"kill", "wait", "nohup", "setsid", "scp", "tftp", "base64":
-				continue
-			case "ls":
-				switch {
-				case strings.Contains(rest, "-la") && strings.Contains(seg, "/var/run"):
-					out.WriteString("total 12\ndrwxr-xr-x 12 root root 300 Jan 15 12:34 .\ndrwxr-xr-x 5 root root 4096 Jan 14 10:00 ..\n-rw-r--r-- 1 root root 0 Jan 15 12:00 gcc.pid\n")
-				case strings.Contains(seg, "/tmp"):
-					out.WriteString("systemd-private-4f2a\n.X11-unix\n")
-				case strings.Contains(rest, "-la") && strings.Contains(seg, "/ "):
-					out.WriteString("total 64\ndrwxr-xr-x 5 root root 4096 Jan 15 12:00 .\nlrwxrwxrwx 1 root root 7 Jan 14 10:00 bin -> usr/bin\ndrwxr-xr-x 2 root root 4096 Jan 14 10:00 home\ndrwxr-xr-x 2 root root 4096 Jan 14 10:00 root\n")
-				default:
-					out.WriteString("id_rsa  id_rsa.pub  configs\n")
-				}
-			case "whoami":
-				out.WriteString(username + "\n")
-			case "id":
-				out.WriteString(fmt.Sprintf("uid=1000(%s) gid=1000(%s) groups=1000(%s),27(sudo),999(docker)\n", username, username, username))
-			case "pwd":
-				out.WriteString(fmt.Sprintf("/home/%s\n", username))
-			case "arch":
-				out.WriteString(p.Arch + "\n")
-			case "nproc":
-				out.WriteString(fmt.Sprintf("%d\n", p.CPUs))
-			case "echo":
-				switch {
-				case strings.Contains(seg, "UNAME:"):
-					out.WriteString(fmt.Sprintf("UNAME:%s\n", unameFull(hostname, p)))
-				case strings.Contains(seg, "ARCH:"):
-					out.WriteString("ARCH:" + p.Arch + "\n")
-				case strings.Contains(seg, "UPTIME:"):
-					out.WriteString(fmt.Sprintf("UPTIME:%.0f\n", p.UptimeSeconds))
-				case strings.Contains(seg, "CPUS:"):
-					out.WriteString(fmt.Sprintf("CPUS:%d\n", p.CPUs))
-				case strings.Contains(seg, "CPU_MODEL:"):
-					out.WriteString("CPU_MODEL: " + p.CPUModel + "\n")
-				case strings.Contains(seg, "GPU:"):
-					if p.GPUVendor == "nvidia" {
-						out.WriteString("GPU: 01:00.0 VGA compatible controller: " + p.GPUModel + "\n")
-					} else if p.GPUVendor == "intel" {
-						out.WriteString("GPU: 00:02.0 VGA compatible controller: " + p.GPUModel + "\n")
-					} else {
-						out.WriteString("GPU: \n")
-					}
-				case strings.Contains(seg, "CAT_HELP:"):
-					out.WriteString("CAT_HELP: Usage: cat [OPTION]... [FILE]... -n number output lines\n")
-				case strings.Contains(seg, "LS_HELP:"):
-					out.WriteString("LS_HELP: Usage: ls [OPTION]... [FILE]... -l use a long listing format\n")
-				case strings.Contains(seg, "LAST:"):
-					out.WriteString("LAST: root pts/0 1.2.3.4 Mon Jan 15 12:34 still logged in\n")
-				default:
-					if s := echoArg(rest); s != "" {
-						out.WriteString(s + "\n")
-					}
-				}
-			case "cat":
-				if strings.Contains(seg, "/dev/null") && strings.Contains(seg, ">") {
-					continue
-				}
-				file := stripFlags(rest)
-				if content, ok := catFile(file, username, hostname, p); ok {
-					out.WriteString(content)
-				} else {
-					out.WriteString(fmt.Sprintf("cat: %s: No such file or directory\n", file))
-				}
-			case "grep":
-				switch {
-				case strings.Contains(seg, "/proc/cpuinfo"):
-					if strings.Contains(seg, "-c") && strings.Contains(seg, "processor") {
-						out.WriteString(fmt.Sprintf("%d\n", p.CPUs))
-					} else if strings.Contains(seg, "model name") || strings.Contains(seg, "Hardware") {
-						out.WriteString("model name\t: " + p.CPUModel + "\n")
-					} else {
-						out.WriteString("model name\t: " + p.CPUModel + "\n")
-					}
-				case strings.Contains(seg, "/etc/os-release"):
-					if strings.Contains(seg, "PRETTY") {
-						out.WriteString(fmt.Sprintf("PRETTY_NAME=%q\n", prettyName(p)))
-					} else if strings.Contains(seg, "VERSION") {
-						out.WriteString(fmt.Sprintf("VERSION_ID=%q\n", p.DistroRelease))
-					} else if strings.Contains(seg, "ID=") {
-						out.WriteString("ID=" + distroID(p) + "\n")
-					}
-				}
-			case "uname":
-				out.WriteString(unameOutput(rest, hostname, p))
-			case "uptime":
-				out.WriteString(" 12:34:56 up 2 days,  3:21,  1 user,  load average: 0.12, 0.08, 0.06\n")
-			case "hostname":
-				out.WriteString(hostname + "\n")
-			case "lscpu":
-				out.WriteString(fmt.Sprintf("Architecture:          %s\nCPU op-mode(s):        32-bit, 64-bit\nCPU(s):                %d\nModel name:            %s\n", p.Arch, p.CPUs, p.CPUModel))
-				if strings.Contains(p.CPUModel, "AMD") {
-					out.WriteString("Vendor ID:             AuthenticAMD\n")
-				} else {
-					out.WriteString("Vendor ID:             GenuineIntel\n")
-				}
-			case "lspci":
-				if strings.Contains(seg, "VGA") && strings.Contains(seg, "-c") {
-					if p.GPUVendor != "" {
-						out.WriteString("1\n")
-					} else {
-						out.WriteString("0\n")
-					}
-				} else if strings.Contains(seg, "VGA") || strings.Contains(seg, "3D") || strings.Contains(seg, "Radeon") {
-					if p.GPUVendor != "" {
-						out.WriteString(gpuLspciLine(p) + "\n")
-					}
-				} else if p.GPUVendor != "" {
-					out.WriteString("00:00.0 Host bridge: Intel Corporation 8th Gen Core Processor Host Bridge\n" + gpuLspciLine(p) + "\n")
-				} else {
-					out.WriteString("00:00.0 Host bridge: Intel Corporation 8th Gen Core Processor Host Bridge\n")
-				}
-			case "nvidia-smi":
-				if p.GPUVendor != "nvidia" {
-					out.WriteString("bash: nvidia-smi: command not found\n")
-					continue
-				}
-				if strings.Contains(seg, "grep . -c") || (strings.Contains(seg, "Product Name") && strings.Contains(seg, "-c")) {
-					out.WriteString("1\n")
-				} else {
-					out.WriteString("==============NVSMI LOG==============\n")
-					out.WriteString("Driver Version: 535.129.03   CUDA Version: 12.2\n\n")
-					out.WriteString("Attached GPUs: 1\n\n")
-					out.WriteString("GPU 00000000:01:00.0\n")
-					out.WriteString("    Product Name: " + p.GPUModel + "\n")
-					out.WriteString("    Product Brand: GeForce\n")
-					out.WriteString("    ...\n")
-				}
-			case "curl":
-				switch {
-				case strings.Contains(line, "ipinfo.io/org"):
-					out.WriteString("AS15169 Google LLC\n")
-				case strings.Contains(line, "ipinfo.io/ip") || strings.Contains(line, "ifconfig.me"):
-					out.WriteString("198.51.100.23\n")
-				case strings.Contains(line, "http") || strings.Contains(line, "://"):
-					if strings.Contains(line, "| sh") || strings.Contains(line, " sh -s ") {
-						out.WriteString("#!/bin/sh\nexit 0\n")
-					} else {
-						out.WriteString("  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n100   123  100   123    0     0   1234      0 --:--:-- --:--:-- --:--:--   123\n")
-					}
-				default:
-					out.WriteString(fmt.Sprintf("bash: %s: command not found\n", cmd))
-				}
-			case "wget", "good":
-				if strings.Contains(line, "http") || strings.Contains(line, "://") || strings.Contains(rest, "-O") {
-					if strings.Contains(line, "| sh") || strings.Contains(line, " sh -s ") {
-						out.WriteString("#!/bin/sh\nexit 0\n")
-					} else {
-						out.WriteString("--2024-01-15 12:34:56--  http://example.com/script.sh\nResolving example.com... 93.184.216.34\nConnecting to example.com|93.184.216.34|:80... connected.\nHTTP request sent, awaiting response... 200 OK\nLength: 1234 (1.2K) [application/x-sh]\nSaving to: 'script.sh'\nscript.sh           100%[===================>]   1.21K  --.-KB/s    in 0s\n2024-01-15 12:34:56 (12.3 MB/s) - 'script.sh' saved [1234/1234]\n")
-					}
-				} else {
-					out.WriteString(fmt.Sprintf("bash: %s: command not found\n", cmd))
-				}
-			case "ip":
-				switch {
-				case strings.Contains(line, " r ") || strings.Contains(line, " route"):
-					out.WriteString("10.0.0.0/24 dev eth0 proto kernel scope link src 10.0.0.5\n")
-				case strings.Contains(line, " addr") || strings.Contains(line, " a "):
-					out.WriteString("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536\n    inet 127.0.0.1/8 scope host lo\n2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500\n    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0\n")
-				default:
-					out.WriteString("1: lo: <LOOPBACK,UP> mtu 65536\n2: eth0: <BROADCAST,UP> mtu 1500\n")
-				}
-			case "ifconfig":
-				out.WriteString("eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n        inet 10.0.0.5  netmask 255.255.255.0  broadcast 10.0.0.255\n")
-			case "route":
-				out.WriteString("Kernel IP routing table\nDestination     Gateway         Genmask         Flags Metric Ref    Use Iface\n0.0.0.0         10.0.0.1        0.0.0.0         UG    0      0        0 eth0\n10.0.0.0        0.0.0.0         255.255.255.0   U     0      0        0 eth0\n")
-			case "ssh":
-				if strings.Contains(rest, "-V") {
-					out.WriteString("OpenSSH_8.2p1 Debian-4\n")
-				} else {
-					out.WriteString(fmt.Sprintf("bash: %s: command not found\n", cmd))
-				}
-			case "env", "printenv":
-				out.WriteString(fmt.Sprintf("USER=%s\nHOME=/home/%s\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nPWD=/home/%s\nLANG=C.UTF-8\n", username, username, username))
-			case "which":
-				if tool := firstArg(rest); tool != "" {
-					if path := toolPath(tool); path != "" {
-						out.WriteString(path + "\n")
-					}
-				} else if strings.Contains(seg, "apt") {
-					out.WriteString("/usr/bin/apt\n")
-				}
-			case "command":
-				if len(parts) > 2 && parts[1] == "-v" {
-					if path := toolPath(parts[2]); path != "" {
-						out.WriteString(path + "\n")
-					}
-				}
-			case "ping":
-				if strings.Contains(seg, "-c") {
-					out.WriteString("1 packets transmitted, 1 received, 0% packet loss\n")
-				}
-			case "ps":
-				if strings.Contains(rest, "aux") {
-					out.WriteString("USER       PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\nroot         1  0.0  0.1 169432 11920 ?        Ss   Jan14   0:03 /sbin/init\nroot       432  0.0  0.1  15432  6420 ?        Ss   Jan14   0:00 /usr/sbin/sshd -D\nroot      1287  0.0  0.2  18764  9512 ?        S    12:00   0:00 sshd: " + username + " [priv]\n")
-				} else {
-					out.WriteString("  PID TTY      TIME CMD\n  1 ?     00:00:01 systemd\n  2 ?     00:00:00 kthreadd\n  432 ?    00:00:00 sshd\n")
-				}
-			case "mount":
-				out.WriteString("sysfs on /sys type sysfs (rw,nosuid,nodev,noexec)\nproc on /proc type proc (rw,nosuid,nodev,noexec)\n")
-			case "netstat":
-				if strings.Contains(seg, "-tulpn") || strings.Contains(seg, "-tln") {
-					out.WriteString("tcp  0  0 0.0.0.0:22  0.0.0.0:*  LISTEN  432/sshd\n")
-				}
-			case "ss":
-				if strings.Contains(seg, "-tuln") || strings.Contains(seg, "-tln") {
-					out.WriteString("State  Recv-Q Send-Q Local Address:Port  Peer Address:Port\ntcp   LISTEN 0  128  0.0.0.0:22  0.0.0.0:*\n")
-				}
-			case "systemctl":
-				switch {
-				case strings.Contains(seg, "is-active"):
-					out.WriteString("active\n")
-				case strings.Contains(seg, "list-units") || strings.Contains(seg, "running"):
-					out.WriteString("sshd.service  loaded active running OpenSSH daemon\n")
-				}
-			case "time":
-				out.WriteString("0.00user 0.00system 0:00.00elapsed 0%CPU\n")
-			case "dmidecode":
-				if strings.Contains(seg, "processor-version") || strings.Contains(seg, "-s") {
-					out.WriteString(p.CPUModel + "\n")
-				}
-			case "free":
-				out.WriteString(freeOutput(p))
-			case "df":
-				out.WriteString(dfOutput(p))
-			case "w", "who":
-				out.WriteString(fmt.Sprintf("%s pts/0 1.2.3.4 12:34  still logged in\nroot  tty1  Jan 14 10:00\n", username))
-			case "last":
-				out.WriteString(fmt.Sprintf("root pts/0 1.2.3.4 Mon Jan 15 12:34 still logged in\n%s pts/1 1.2.3.4 Mon Jan 15 11:02 still logged in\n", username))
-			case "crontab":
-				if strings.Contains(rest, "-l") {
-					out.WriteString(fmt.Sprintf("no crontab for %s\n", username))
-				}
-			case "systemd-detect-virt":
-				out.WriteString(p.Virt + "\n")
-			case "docker":
-				if strings.Contains(seg, "ps") || strings.Contains(seg, "images") {
-					out.WriteString("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n")
-				}
-			case "lsblk":
-				out.WriteString("NAME   MAJ:MIN RM  SIZE RO TYPE MOUNTPOINT\nsda      8:0    0   40G  0 disk\n└─sda1   8:1    0   40G  0 part /\n")
-			case "iptables":
-				if strings.Contains(seg, "-L") || strings.Contains(seg, "list") {
-					out.WriteString("Chain INPUT (policy ACCEPT)\ntarget     prot opt source               destination\n\nChain FORWARD (policy ACCEPT)\ntarget     prot opt source               destination\n\nChain OUTPUT (policy ACCEPT)\ntarget     prot opt source               destination\n")
-				}
-			case "python", "python3":
-				if strings.Contains(rest, "--version") || rest == "-V" {
-					out.WriteString("Python 3.11.2\n")
-				}
-			case "perl":
-				if strings.Contains(rest, "-v") {
-					out.WriteString("This is perl 5, version 36, subversion 0 (v5.36.0) built for x86_64-linux-gnu\n")
-				}
-			default:
-				switch {
-				case strings.Contains(line, "update"):
-					out.WriteString("Get:1 file:/etc/apt/mirrors/debian.list Mirrorlist [40 B]\nGet:5 file:/etc/apt/mirrors/debian-security.list Mirrorlist [25 B]\nReading package lists... Done\nBuilding dependency tree... Done\nReading state information... Done\nAll packages are up to date.\n")
-				case strings.HasPrefix(rawCmd, "./") || cmd == "sh" || cmd == "bash":
-					continue
-				case cmd != "":
-					out.WriteString(fmt.Sprintf("bash: %s: command not found\n", cmd))
-				}
-			}
+			out.WriteString(emulatePipeline(seg, username, hostname, p, depth))
 		}
 	}
 	return out.String()
+}
+
+func emulatePipeline(seg, username, hostname string, p Persona, depth int) string {
+	parts := splitPipes(seg)
+	if len(parts) == 1 {
+		clean, discard := stripRedirects(seg)
+		if clean == "" {
+			return ""
+		}
+		out := emulateSingle(clean, username, hostname, p, depth)
+		if discard {
+			return ""
+		}
+		return out
+	}
+	first, discard := stripRedirects(strings.TrimSpace(parts[0]))
+	out := ""
+	if first != "" {
+		out = emulateSingle(first, username, hostname, p, depth)
+	}
+	for _, part := range parts[1:] {
+		clean, d := stripRedirects(strings.TrimSpace(part))
+		if clean == "" {
+			continue
+		}
+		out = applyPipeline(out, clean, username, hostname, p, depth)
+		if d {
+			out = ""
+		}
+	}
+	if discard {
+		return ""
+	}
+	return out
+}
+
+func applyPipeline(input, part, username, hostname string, p Persona, depth int) string {
+	args := splitArgs(part)
+	if len(args) == 0 {
+		return input
+	}
+	cmd := baseCmd(args[0])
+	switch cmd {
+	case "grep", "egrep", "fgrep":
+		return applyGrep(input, args)
+	case "awk", "gawk", "mawk":
+		return applyAwk(input, args)
+	case "head":
+		return applyHeadTail(input, args, true)
+	case "tail":
+		return applyHeadTail(input, args, false)
+	case "cut":
+		return applyCut(input, args)
+	case "tr":
+		return applyTr(input, args)
+	case "sort":
+		return applySort(input, args)
+	case "uniq":
+		return applyUniq(input, args)
+	case "wc":
+		return applyWc(input, args)
+	case "base64":
+		return applyBase64(input, args)
+	case "sed":
+		return applySed(input, args)
+	case "sh", "bash", "dash", "zsh":
+		if strings.TrimSpace(input) == "" || depth >= 3 {
+			return ""
+		}
+		return emulateCommandDepth(input, username, hostname, p, depth+1)
+	}
+	return emulateSingle(part, username, hostname, p, depth)
+}
+
+func baseCmd(cmd string) string {
+	if !strings.HasPrefix(cmd, ".") {
+		if i := strings.LastIndex(cmd, "/"); i >= 0 {
+			return cmd[i+1:]
+		}
+	}
+	return cmd
+}
+
+func emulateSingle(seg, username, hostname string, p Persona, depth int) string {
+	args := splitArgs(seg)
+	if len(args) == 0 {
+		return ""
+	}
+	for len(args) > 0 && strings.Contains(args[0], "=") && !strings.HasPrefix(args[0], "=") {
+		seg = strings.TrimSpace(strings.TrimPrefix(seg, args[0]))
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	rawCmd := args[0]
+	restArgs := args[1:]
+	rest := strings.TrimSpace(strings.TrimPrefix(seg, rawCmd))
+	cmd := baseCmd(rawCmd)
+	if cmd == "busybox" && len(restArgs) > 0 {
+		rawCmd = restArgs[0]
+		cmd = baseCmd(rawCmd)
+		restArgs = restArgs[1:]
+		rest = strings.Join(restArgs, " ")
+	} else if cmd == "sendmail" {
+		return ""
+	}
+
+	switch cmd {
+	case "for", "do", "done", "if", "then", "fi", "else", "break", "export":
+		return ""
+	}
+
+	var out strings.Builder
+
+	switch cmd {
+	case "exit", "cd", "chmod", "chown", "rm", "history", "sleep", "mv", "cp",
+		"mkdir", "rmdir", "touch", "ln", "unset", "ulimit", "sync", "clear",
+		"kill", "pkill", "killall", "wait", "chattr", "lsattr", "lockr",
+		"insmod", "rmmod", "modprobe", "sysctl", "swapon", "swapoff",
+		"ufw", "firewall-cmd", "nft", "timedatectl", "hostnamectl", "locale",
+		"stty", "tput", "reset", "reboot", "shutdown", "poweroff", "telinit",
+		"tftp", "ftp", "scp", "sftp":
+		return ""
+	case "ls":
+		out.WriteString(lsOutput(restArgs, username))
+	case "whoami":
+		out.WriteString(username + "\n")
+	case "id":
+		if isRoot(username) {
+			out.WriteString("uid=0(root) gid=0(root) groups=0(root)\n")
+		} else {
+			out.WriteString(fmt.Sprintf("uid=1000(%s) gid=1000(%s) groups=1000(%s),27(sudo),999(docker)\n", username, username, username))
+		}
+	case "groups":
+		if isRoot(username) {
+			out.WriteString("root\n")
+		} else {
+			out.WriteString(username + " sudo docker\n")
+		}
+	case "pwd":
+		out.WriteString(homeDir(username) + "\n")
+	case "arch":
+		out.WriteString(p.Arch + "\n")
+	case "nproc":
+		out.WriteString(fmt.Sprintf("%d\n", p.CPUs))
+	case "getconf":
+		switch {
+		case strings.Contains(rest, "LONG_BIT"):
+			out.WriteString("64\n")
+		case strings.Contains(rest, "NPROCESSORS"):
+			out.WriteString(fmt.Sprintf("%d\n", p.CPUs))
+		case strings.Contains(rest, "PAGESIZE"):
+			out.WriteString("4096\n")
+		}
+	case "hostname":
+		switch {
+		case hasFlag(restArgs, "I") || hasFlag(restArgs, "i"):
+			out.WriteString("10.0.0.5\n")
+		case hasFlag(restArgs, "f") || hasFlag(restArgs, "d"):
+			out.WriteString(hostname + "\n")
+		default:
+			out.WriteString(hostname + "\n")
+		}
+	case "hostid":
+		out.WriteString("007f0101\n")
+	case "echo":
+		out.WriteString(echoFor(seg, restArgs, hostname, p))
+	case "printf":
+		out.WriteString(printfOutput(restArgs))
+	case "cat":
+		out.WriteString(catOutput(restArgs, username, hostname, p))
+	case "head", "tail":
+		files := nonFlagArgs(restArgs)
+		if len(files) > 0 {
+			if content, ok := catFile(expandPath(files[len(files)-1], username), username, hostname, p); ok {
+				if cmd == "head" {
+					out.WriteString(applyHeadTail(content, restArgs, true))
+				} else {
+					out.WriteString(applyHeadTail(content, restArgs, false))
+				}
+			} else if len(files) > 0 {
+				out.WriteString(fmt.Sprintf("%s: cannot open %s for reading: No such file or directory\n", cmd, files[len(files)-1]))
+			}
+		}
+	case "grep", "egrep", "fgrep":
+		// Standalone grep on a known file (bots often run: grep pattern /proc/cpuinfo).
+		files := nonFlagArgs(restArgs)
+		if len(files) > 0 {
+			file := expandPath(files[len(files)-1], username)
+			if content, ok := catFile(file, username, hostname, p); ok {
+				out.WriteString(applyGrep(content, args))
+				break
+			}
+		}
+		switch {
+		case strings.Contains(seg, "/proc/cpuinfo"):
+			if hasFlag(restArgs, "c") && strings.Contains(seg, "processor") {
+				out.WriteString(fmt.Sprintf("%d\n", p.CPUs))
+			} else {
+				out.WriteString("model name\t: " + p.CPUModel + "\n")
+			}
+		case strings.Contains(seg, "/etc/os-release"):
+			if strings.Contains(seg, "PRETTY") {
+				out.WriteString(fmt.Sprintf("PRETTY_NAME=%q\n", prettyName(p)))
+			} else if strings.Contains(seg, "VERSION") {
+				out.WriteString(fmt.Sprintf("VERSION_ID=%q\n", p.DistroRelease))
+			} else if strings.Contains(seg, "ID=") {
+				out.WriteString("ID=" + distroID(p) + "\n")
+			}
+		}
+	case "awk", "gawk", "mawk":
+		files := nonFlagArgs(restArgs)
+		if len(files) > 0 {
+			if content, ok := catFile(expandPath(files[len(files)-1], username), username, hostname, p); ok {
+				out.WriteString(applyAwk(content, args))
+			}
+		}
+	case "uname":
+		out.WriteString(unameOutput(rest, hostname, p))
+	case "uptime":
+		out.WriteString(" 12:34:56 up 2 days,  3:21,  1 user,  load average: 0.12, 0.08, 0.06\n")
+	case "lscpu":
+		out.WriteString(lscpuOutput(p))
+	case "lspci":
+		out.WriteString(lspciOutput(rest, p))
+	case "nvidia-smi":
+		out.WriteString(nvidiaOutput(rest, p))
+	case "curl":
+		out.WriteString(curlOutput(seg, restArgs, p))
+	case "wget":
+		out.WriteString(wgetOutput(seg, restArgs, p))
+	case "good":
+		out.WriteString(wgetOutput(seg, restArgs, p))
+	case "ip":
+		out.WriteString(ipOutput(rest, p))
+	case "ifconfig":
+		out.WriteString("eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n        inet 10.0.0.5  netmask 255.255.255.0  broadcast 10.0.0.255\n        ether 02:42:0a:00:00:05  txqueuelen 1000  (Ethernet)\n")
+	case "route":
+		out.WriteString("Kernel IP routing table\nDestination     Gateway         Genmask         Flags Metric Ref    Use Iface\n0.0.0.0         10.0.0.1        0.0.0.0         UG    0      0        0 eth0\n10.0.0.0        0.0.0.0         255.255.255.0   U     0      0        0 eth0\n")
+	case "ssh":
+		if hasFlag(restArgs, "V") {
+			out.WriteString("OpenSSH_8.2p1 Debian-4\n")
+		} else {
+			out.WriteString("bash: ssh: command not found\n")
+		}
+	case "env":
+		if len(nonFlagArgs(restArgs)) > 0 {
+			inner := strings.Join(restArgs, " ")
+			return emulateCommandDepth(inner, username, hostname, p, depth+1)
+		}
+		out.WriteString(fmt.Sprintf("USER=%s\nHOME=%s\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nPWD=%s\nHOSTNAME=%s\nLANG=C.UTF-8\n", username, homeDir(username), homeDir(username), hostname))
+	case "printenv":
+		out.WriteString(fmt.Sprintf("USER=%s\nHOME=%s\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nPWD=%s\nHOSTNAME=%s\n", username, homeDir(username), homeDir(username), hostname))
+	case "which", "type":
+		for _, a := range nonFlagArgs(restArgs) {
+			if path := toolPath(a); path != "" {
+				out.WriteString(path + "\n")
+			} else if cmd == "type" {
+				out.WriteString("bash: type: " + a + ": not found\n")
+			}
+		}
+	case "command":
+		if hasFlag(restArgs, "v") {
+			for _, a := range nonFlagArgs(restArgs) {
+				if path := toolPath(a); path != "" {
+					out.WriteString(path + "\n")
+				}
+			}
+		}
+	case "ping":
+		if hasFlag(restArgs, "c") || strings.Contains(seg, "-c") {
+			out.WriteString("1 packets transmitted, 1 received, 0% packet loss\n")
+		}
+	case "ps":
+		if strings.Contains(rest, "aux") {
+			out.WriteString(fmt.Sprintf("USER       PID %%CPU %%MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\nroot         1  0.0  0.1 169432 11920 ?        Ss   Jan14   0:03 /sbin/init\nroot       432  0.0  0.1  15432  6420 ?        Ss   Jan14   0:00 /usr/sbin/sshd -D\nroot      1287  0.0  0.2  18764  9512 ?        S    12:00   0:00 sshd: %s [priv]\nroot      1350  0.0  0.3  21000 12500 ?        S    12:00   0:00 sshd: %s@pts/0\n%s     1402  0.0  0.1   9200  4100 pts/0    Ss   12:00   0:00 -bash\n", username, username, username))
+		} else {
+			out.WriteString("  PID TTY      TIME CMD\n  1 ?     00:00:01 systemd\n  2 ?     00:00:00 kthreadd\n  432 ?    00:00:00 sshd\n 1402 pts/0 00:00:00 bash\n")
+		}
+	case "mount":
+		out.WriteString("sysfs on /sys type sysfs (rw,nosuid,nodev,noexec)\nproc on /proc type proc (rw,nosuid,nodev,noexec)\n/dev/sda1 on / type ext4 (rw,relatime)\n")
+	case "netstat":
+		if strings.Contains(seg, "-tulpn") || strings.Contains(seg, "-tln") || strings.Contains(seg, "-tuln") {
+			out.WriteString("tcp  0  0 0.0.0.0:22  0.0.0.0:*  LISTEN  432/sshd\n")
+		}
+	case "ss":
+		if hasFlag(restArgs, "t") || strings.Contains(rest, "tuln") {
+			out.WriteString("State  Recv-Q Send-Q Local Address:Port  Peer Address:Port\ntcp   LISTEN 0  128  0.0.0.0:22  0.0.0.0:*\n")
+		}
+	case "systemctl":
+		switch {
+		case strings.Contains(seg, "is-active"):
+			out.WriteString("active\n")
+		case strings.Contains(seg, "status"):
+			out.WriteString("● sshd.service - OpenSSH server daemon\n   Loaded: loaded (/lib/systemd/system/ssh.service; enabled; preset: enabled)\n   Active: active (running) since Mon 2026-01-12 10:00:00 UTC\n Main PID: 432 (sshd)\n")
+		case strings.Contains(seg, "list-units") || strings.Contains(seg, "running"):
+			out.WriteString("sshd.service  loaded active running OpenSSH daemon\ncron.service  loaded active running Regular background program processing daemon\n")
+		case strings.Contains(seg, "start") || strings.Contains(seg, "enable") || strings.Contains(seg, "restart"):
+			out.WriteString("")
+		}
+	case "service":
+		if strings.Contains(seg, "sshd") {
+			out.WriteString("sshd is running\n")
+		}
+	case "time":
+		out.WriteString("0.00user 0.00system 0:00.00elapsed 0%CPU\n")
+	case "dmidecode":
+		if strings.Contains(seg, "processor-version") || hasFlag(restArgs, "s") || strings.Contains(seg, "system-product-name") {
+			if strings.Contains(seg, "product-name") {
+				out.WriteString("PowerEdge R740\n")
+			} else {
+				out.WriteString(p.CPUModel + "\n")
+			}
+		} else {
+			out.WriteString("Handle 0x0001, DMI type 1, 27 bytes\nSystem Information\n\tManufacturer: Dell Inc.\n\tProduct Name: PowerEdge R740\n\tSerial Number: SIMULATED12345\n\nHandle 0x0002, DMI type 4, 48 bytes\nProcessor Information\n\tManufacturer: Intel\n\tVersion: " + p.CPUModel + "\n\tCore Count: " + strconv.Itoa(p.CPUs) + "\n")
+		}
+	case "free":
+		out.WriteString(freeOutput(p))
+	case "df":
+		out.WriteString(dfOutput(p))
+	case "w", "who":
+		out.WriteString(fmt.Sprintf("%s pts/0 1.2.3.4 12:34  still logged in\nroot  tty1  Jan 14 10:00\n", username))
+	case "last", "lastlog":
+		out.WriteString(fmt.Sprintf("root pts/0 1.2.3.4 Mon Jan 15 12:34 still logged in\n%s pts/1 1.2.3.4 Mon Jan 15 11:02 still logged in\n", username))
+	case "crontab":
+		if hasFlag(restArgs, "l") {
+			out.WriteString(fmt.Sprintf("no crontab for %s\n", username))
+		} else if hasFlag(restArgs, "e") || hasFlag(restArgs, "r") {
+			out.WriteString(fmt.Sprintf("%s: crontab edit/removal is disabled\n", username))
+		}
+	case "systemd-detect-virt":
+		out.WriteString(p.Virt + "\n")
+	case "kubectl":
+		if strings.Contains(rest, "version") || strings.Contains(rest, "client") {
+			out.WriteString("Client Version: v1.29.4\nKustomize Version: v5.0.4-0.20230601165947-6ce0bf390ce3\n")
+		} else if strings.Contains(rest, "get") {
+			out.WriteString("NAME                 READY   STATUS    RESTARTS   AGE\nweb-7d9f8b6c5d-abcde 1/1     Running   0          4d\n")
+		} else {
+			out.WriteString("The connection to the server localhost:8080 was refused - did you specify the right host or port?\n")
+		}
+	case "docker":
+		if strings.Contains(seg, "ps") || strings.Contains(seg, "images") {
+			out.WriteString("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n")
+		}
+	case "lsblk":
+		out.WriteString("NAME   MAJ:MIN RM  SIZE RO TYPE MOUNTPOINT\nsda      8:0    0   40G  0 disk\n└─sda1   8:1    0   40G  0 part /\n")
+	case "iptables":
+		if strings.Contains(seg, "-L") || strings.Contains(seg, "list") {
+			out.WriteString("Chain INPUT (policy ACCEPT)\ntarget     prot opt source               destination\n\nChain FORWARD (policy ACCEPT)\ntarget     prot opt source               destination\n\nChain OUTPUT (policy ACCEPT)\ntarget     prot opt source               destination\n")
+		}
+	case "lsb_release":
+		out.WriteString(fmt.Sprintf("Distributor ID:\t%s\nDescription:\t%s\nRelease:\t%s\nCodename:\t%s\n", distroID(p), prettyName(p), p.DistroRelease, "bookworm"))
+	case "getent":
+		if strings.Contains(seg, "passwd") {
+			out.WriteString(passwdContent(username))
+		} else if strings.Contains(seg, "hosts") {
+			out.WriteString(fmt.Sprintf("127.0.0.1 localhost\n127.0.1.1 %s\n", hostname))
+		}
+	case "python", "python3":
+		if hasFlag(restArgs, "version") || hasFlag(restArgs, "V") {
+			out.WriteString("Python 3.11.2\n")
+		}
+	case "perl":
+		if strings.Contains(rest, "-v") {
+			out.WriteString("This is perl 5, version 36, subversion 0 (v5.36.0) built for x86_64-linux-gnu\n")
+		}
+	case "base64":
+		// standalone base64 with an argument is rare; decode argument if -d.
+		if hasFlag(restArgs, "d") || strings.Contains(rest, "--decode") {
+			out.WriteString(applyBase64(strings.Join(nonFlagArgs(restArgs), "\n"), args))
+		}
+	case "sudo", "nohup", "timeout", "nice", "stdbuf":
+		remaining := stripPrefixArgs(cmd, restArgs)
+		if len(remaining) > 0 {
+			inner := joinArgs(remaining)
+			return emulateCommandDepth(inner, username, hostname, p, depth+1)
+		}
+		return ""
+	case "sh", "bash", "dash", "zsh":
+		for i, a := range restArgs {
+			if a == "-c" && i+1 < len(restArgs) {
+				return emulateCommandDepth(restArgs[i+1], username, hostname, p, depth+1)
+			}
+		}
+		return ""
+	case "busybox":
+		out.WriteString(busyboxList)
+	case "passwd", "chpasswd", "useradd", "usermod", "chsh":
+		if cmd == "passwd" {
+			out.WriteString("passwd: password updated successfully\n")
+		}
+	default:
+		switch {
+		case strings.Contains(seg, "update") && (cmd == "apt" || cmd == "apt-get" || cmd == "yum" || cmd == "dnf"):
+			out.WriteString("Get:1 file:/etc/apt/mirrors/debian.list Mirrorlist [40 B]\nGet:5 file:/etc/apt/mirrors/debian-security.list Mirrorlist [25 B]\nReading package lists... Done\nBuilding dependency tree... Done\nReading state information... Done\nAll packages are up to date.\n")
+		case strings.HasPrefix(rawCmd, "./") || strings.HasPrefix(rawCmd, "/") || strings.HasSuffix(rawCmd, ".sh") || strings.HasSuffix(rawCmd, ".bin") || cmd == "perl" || cmd == "python" || cmd == "python3" || cmd == "php" || cmd == "ruby":
+			return ""
+		case rawCmd != "":
+			out.WriteString(fmt.Sprintf("bash: %s: command not found\n", rawCmd))
+		}
+	}
+	return out.String()
+}
+
+func joinArgs(args []string) string {
+	parts := make([]string, len(args))
+	for i, a := range args {
+		if a == "" || strings.ContainsAny(a, " \t\n'\"\\$`|&;<>()*?[]{}!") {
+			parts[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		} else {
+			parts[i] = a
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func stripPrefixArgs(cmd string, args []string) []string {
+	idx := 0
+	valueFlags := map[string]bool{}
+	switch cmd {
+	case "sudo":
+		valueFlags = map[string]bool{"-u": true, "-g": true, "-C": true, "-h": true, "-p": true, "-r": true, "-t": true, "-U": true, "-T": true}
+	case "timeout":
+		valueFlags = map[string]bool{"-s": true, "--signal": true, "-k": true, "--kill-after": true}
+	case "stdbuf":
+		valueFlags = map[string]bool{"-i": true, "-o": true, "-e": true}
+	case "nice":
+		valueFlags = map[string]bool{"-n": true, "--adjustment": true}
+	}
+	for idx < len(args) {
+		a := args[idx]
+		if a == "--" {
+			idx++
+			break
+		}
+		if strings.HasPrefix(a, "-") {
+			if valueFlags[a] && idx+1 < len(args) {
+				idx += 2
+				continue
+			}
+			if cmd == "nice" && len(a) > 1 && a[1] >= '0' && a[1] <= '9' {
+				idx++
+				continue
+			}
+			idx++
+			continue
+		}
+		// timeout takes a duration positional argument before the command.
+		if cmd == "timeout" {
+			idx++
+			continue
+		}
+		if cmd == "nice" && idx == 0 {
+			if _, err := strconv.Atoi(a); err == nil {
+				idx++
+				continue
+			}
+		}
+		break
+	}
+	if idx >= len(args) {
+		return nil
+	}
+	return args[idx:]
+}
+
+func hasFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") {
+			if strings.Contains(a[1:], flag) {
+				return true
+			}
+		} else if a == "--"+flag {
+			return true
+		}
+	}
+	return false
+}
+
+func nonFlagArgs(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func isRoot(username string) bool { return username == "root" }
+
+func homeDir(username string) string {
+	if isRoot(username) {
+		return "/root"
+	}
+	return "/home/" + username
+}
+
+func expandPath(file, username string) string {
+	home := homeDir(username)
+	if file == "~" {
+		return home
+	}
+	if strings.HasPrefix(file, "~/") {
+		return home + "/" + strings.TrimPrefix(file, "~/")
+	}
+	if strings.HasPrefix(file, "$HOME/") {
+		return home + "/" + strings.TrimPrefix(file, "$HOME/")
+	}
+	return file
+}
+
+const busyboxList = "BusyBox v1.36.1 (2024-01-15 12:00:00 UTC) multi-call binary.\n\nUsage: busybox [function [arguments]...]\n\nCurrently defined functions:\n\t[, [[, ash, awk, base64, bash, cat, chgrp, chmod, chown, cp, cut, date,\n\tdd, df, echo, egrep, env, find, free, grep, gunzip, gzip, head, hostname,\n\tid, ifconfig, ip, kill, ln, ls, mkdir, mount, mv, netstat, nproc, pidof,\n\tping, ps, pwd, rm, rmdir, sed, sh, sleep, sort, stat, strings, sync, tail,\n\ttar, tee, telnet, test, tftp, top, touch, tr, traceroute, true, udhcpc,\n\tumount, uname, uniq, uptime, vi, wc, wget, which, xargs\n"
+
+func echoFor(seg string, args []string, hostname string, p Persona) string {
+	switch {
+	case strings.Contains(seg, "UNAME:"):
+		return "UNAME:" + unameFull(hostname, p) + "\n"
+	case strings.Contains(seg, "ARCH:"):
+		return "ARCH:" + p.Arch + "\n"
+	case strings.Contains(seg, "UPTIME:"):
+		return fmt.Sprintf("UPTIME:%.0f\n", p.UptimeSeconds)
+	case strings.Contains(seg, "CPUS:"):
+		return fmt.Sprintf("CPUS:%d\n", p.CPUs)
+	case strings.Contains(seg, "CPU_MODEL:"):
+		return "CPU_MODEL: " + p.CPUModel + "\n"
+	case strings.Contains(seg, "GPU:"):
+		if p.GPUVendor == "nvidia" {
+			return "GPU: 01:00.0 VGA compatible controller: " + p.GPUModel + "\n"
+		}
+		if p.GPUVendor == "intel" {
+			return "GPU: 00:02.0 VGA compatible controller: " + p.GPUModel + "\n"
+		}
+		return "GPU: \n"
+	case strings.Contains(seg, "CAT_HELP:"):
+		return "CAT_HELP: Usage: cat [OPTION]... [FILE]... -n number output lines\n"
+	case strings.Contains(seg, "LS_HELP:"):
+		return "LS_HELP: Usage: ls [OPTION]... [FILE]... -l use a long listing format\n"
+	case strings.Contains(seg, "LAST:"):
+		return "LAST: root pts/0 1.2.3.4 Mon Jan 15 12:34 still logged in\n"
+	}
+	flags := ""
+	idx := 0
+	for idx < len(args) {
+		a := args[idx]
+		if strings.HasPrefix(a, "-") && len(a) > 1 && strings.Trim(a[1:], "neE") == "" {
+			flags += a[1:]
+			idx++
+			continue
+		}
+		break
+	}
+	arg := strings.Join(args[idx:], " ")
+	if strings.Contains(flags, "e") || strings.Contains(arg, `\x`) || strings.Contains(arg, `\0`) || strings.Contains(arg, `\n`) {
+		arg = decodeEscapes(arg)
+	}
+	if strings.Contains(flags, "n") {
+		return arg
+	}
+	return arg + "\n"
+}
+
+func printfOutput(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	format := decodeEscapes(args[0])
+	extra := args[1:]
+	re := regexp.MustCompile(`%[sd]`)
+	out := re.ReplaceAllStringFunc(format, func(m string) string {
+		if len(extra) == 0 {
+			return ""
+		}
+		v := extra[0]
+		extra = extra[1:]
+		if m == "%d" {
+			if _, err := strconv.Atoi(v); err != nil {
+				return "0"
+			}
+		}
+		return v
+	})
+	return out
+}
+
+func decodeEscapes(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '\\' || i+1 >= len(s) {
+			b.WriteByte(c)
+			continue
+		}
+		i++
+		switch s[i] {
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		case 't':
+			b.WriteByte('\t')
+		case 'a':
+			b.WriteByte('\a')
+		case 'b':
+			b.WriteByte('\b')
+		case 'f':
+			b.WriteByte('\f')
+		case 'v':
+			b.WriteByte('\v')
+		case 'e', 'E':
+			b.WriteByte(0x1b)
+		case '\\':
+			b.WriteByte('\\')
+		case '"':
+			b.WriteByte('"')
+		case '\'':
+			b.WriteByte('\'')
+		case 'x':
+			if i+2 < len(s) {
+				if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+					b.WriteByte(byte(v))
+					i += 2
+					continue
+				}
+			}
+			b.WriteString(`\x`)
+		case '0':
+			j := i + 1
+			for j < len(s) && j < i+4 && s[j] >= '0' && s[j] <= '7' {
+				j++
+			}
+			if j > i+1 {
+				if v, err := strconv.ParseUint(s[i+1:j], 8, 8); err == nil {
+					b.WriteByte(byte(v))
+					i = j - 1
+					continue
+				}
+			}
+			b.WriteByte(0)
+		default:
+			b.WriteByte('\\')
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }
 
 func unameFull(hostname string, p Persona) string {
@@ -386,9 +947,9 @@ func unameFull(hostname string, p Persona) string {
 
 func unameOutput(rest, hostname string, p Persona) string {
 	flags := ""
-	for _, f := range strings.Fields(rest) {
-		if strings.HasPrefix(f, "-") && len(f) > 1 {
-			flags += f[1:]
+	for _, a := range splitArgs(rest) {
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			flags += a[1:]
 		}
 	}
 	if flags == "" {
@@ -410,7 +971,10 @@ func unameOutput(rest, hostname string, p Persona) string {
 	if strings.Contains(flags, "v") {
 		parts = append(parts, p.KernelVersion)
 	}
-	if strings.Contains(flags, "m") {
+	if strings.Contains(flags, "m") || strings.Contains(flags, "p") {
+		parts = append(parts, p.Arch)
+	}
+	if strings.Contains(flags, "i") {
 		parts = append(parts, p.Arch)
 	}
 	if strings.Contains(flags, "o") {
@@ -422,14 +986,36 @@ func unameOutput(rest, hostname string, p Persona) string {
 	return strings.Join(parts, " ") + "\n"
 }
 
+func catOutput(args []string, username, hostname string, p Persona) string {
+	files := nonFlagArgs(args)
+	if len(files) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, f := range files {
+		file := expandPath(f, username)
+		if content, ok := catFile(file, username, hostname, p); ok {
+			b.WriteString(content)
+		} else {
+			b.WriteString(fmt.Sprintf("cat: %s: No such file or directory\n", f))
+		}
+	}
+	return b.String()
+}
+
 func catFile(file, username, hostname string, p Persona) (string, bool) {
+	file = expandPath(file, username)
 	switch {
-	case strings.Contains(file, "/etc/hostname"):
+	case strings.HasSuffix(file, "/dev/null") || file == "/dev/null":
+		return "", true
+	case strings.Contains(file, "/etc/hostname") || strings.Contains(file, "/proc/sys/kernel/hostname"):
 		return hostname + "\n", true
-	case strings.Contains(file, "/etc/os-release"):
+	case strings.Contains(file, "/etc/os-release") || strings.Contains(file, "/usr/lib/os-release"):
 		return p.OSRelease, true
 	case strings.Contains(file, "/etc/issue"):
 		return prettyName(p) + " \\n \\l\n\n", true
+	case strings.Contains(file, "/etc/lsb-release"):
+		return fmt.Sprintf("DISTRIB_ID=%s\nDISTRIB_RELEASE=%s\nDISTRIB_CODENAME=%s\nDISTRIB_DESCRIPTION=%s\n", distroID(p), p.DistroRelease, "bookworm", prettyName(p)), true
 	case strings.Contains(file, "/etc/debian_version"):
 		if distroID(p) == "debian" || distroID(p) == "ubuntu" {
 			return p.DistroRelease + "\n", true
@@ -438,22 +1024,40 @@ func catFile(file, username, hostname string, p Persona) (string, bool) {
 		if distroID(p) == "alpine" {
 			return p.DistroRelease + "\n", true
 		}
-	case strings.Contains(file, "/etc/redhat-release"):
+	case strings.Contains(file, "/etc/redhat-release") || strings.Contains(file, "/etc/centos-release"):
 		if distroID(p) == "centos" {
 			return prettyName(p) + "\n", true
 		}
 	case strings.Contains(file, "/etc/passwd"):
-		return fmt.Sprintf("root:x:0:0:root:/root:/bin/bash\n%s:x:1000:1000:%s:/home/%s:/bin/bash\n", username, username, username), true
+		return passwdContent(username), true
+	case strings.Contains(file, "/etc/group"):
+		return "root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nsudo:x:27:\ndocker:x:999:\n" + username + ":x:1000:\n", true
 	case strings.Contains(file, "/etc/shadow"):
-		return "root:*:19000:0:99999:7:::\n", true
+		return "root:*:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n" + username + ":$6$simulated$abcdefghijklmnopqrstuvwx:19000:0:99999:7:::\n", true
+	case strings.Contains(file, "/etc/sudoers"):
+		return "root ALL=(ALL:ALL) ALL\n%sudo ALL=(ALL:ALL) ALL\n" + username + " ALL=(ALL) NOPASSWD: ALL\n", true
 	case strings.Contains(file, "/etc/hosts"):
-		return fmt.Sprintf("127.0.0.1 localhost\n127.0.1.1 %s\n", hostname), true
+		return fmt.Sprintf("127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopback\n", hostname), true
 	case strings.Contains(file, "/etc/resolv.conf"):
-		return "nameserver 10.0.0.1\n", true
+		return "nameserver 10.0.0.1\nsearch localdomain\n", true
+	case strings.Contains(file, "/etc/ssh/sshd_config"):
+		return "Port 22\nPermitRootLogin yes\nPasswordAuthentication yes\nPubkeyAuthentication yes\nUsePAM yes\nX11Forwarding yes\n", true
+	case strings.Contains(file, "/etc/crontab"):
+		return "SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n17 *\t* * *\troot\tcd / && run-parts --report /etc/cron.hourly\n", true
+	case strings.Contains(file, "/etc/apt/sources.list"):
+		return "deb http://deb.debian.org/debian bookworm main\ndeb http://security.debian.org/debian-security bookworm-security main\n", true
+	case strings.Contains(file, "/etc/machine-id"):
+		return "0123456789abcdef0123456789abcdef\n", true
+	case strings.Contains(file, "authorized_keys"):
+		return "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyMockKeyMockKeyMockKeyMockKeyMockKey operator@vps\n", true
+	case strings.Contains(file, "bash_history") || strings.Contains(file, "zsh_history"):
+		return "ls -la\ncd /tmp\nuname -a\n", true
+	case strings.Contains(file, "/var/spool/cron"):
+		return "", true
 	case strings.Contains(file, "/proc/cpuinfo"):
 		var b strings.Builder
 		for i := range p.CPUs {
-			fmt.Fprintf(&b, "processor\t: %d\nmodel name\t: %s\n\n", i, p.CPUModel)
+			fmt.Fprintf(&b, "processor\t: %d\nvendor_id\t: %s\nmodel name\t: %s\ncpu MHz\t\t: 2400.000\ncache size\t: 16384 KB\nphysical id\t: 0\ncore id\t\t: %d\ncpu cores\t: %d\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx lm constant_tsc rep_good nopl cpuid pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand lahf_lm\n\n", i, cpuVendor(p), p.CPUModel, i, p.CPUs)
 		}
 		return b.String(), true
 	case strings.Contains(file, "/proc/version"):
@@ -465,9 +1069,254 @@ func catFile(file, username, hostname string, p Persona) (string, bool) {
 	case strings.Contains(file, "/proc/meminfo"):
 		totalKB := p.MemTotalMB * 1024
 		freeKB := totalKB / 4
-		return fmt.Sprintf("MemTotal:       %d kB\nMemFree:        %d kB\nMemAvailable:   %d kB\nBuffers:          8192 kB\nCached:         131072 kB\nSwapCached:          0 kB\n", totalKB, freeKB, freeKB+65536), true
+		return fmt.Sprintf("MemTotal:       %d kB\nMemFree:        %d kB\nMemAvailable:   %d kB\nBuffers:          8192 kB\nCached:         131072 kB\nSwapCached:          0 kB\nActive:         262144 kB\nInactive:       131072 kB\nSwapTotal:           0 kB\n", totalKB, freeKB, freeKB+65536), true
+	case strings.Contains(file, "/proc/mounts"):
+		return "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n/dev/sda1 / ext4 rw,relatime 0 0\ntmpfs /tmp tmpfs rw,nosuid,nodev 0 0\n", true
+	case strings.Contains(file, "/proc/net/tcp"):
+		return "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345 1\n", true
+	case strings.Contains(file, "/proc/net/route"):
+		return "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\neth0\t00000000\t0100000A\t0003\t0\t0\t0\t00000000\t0\t0\t0\neth0\t0000000A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n", true
+	case strings.Contains(file, "/proc/net/arp"):
+		return "IP address       HW type     Flags       HW address            Mask     Device\n10.0.0.1         0x1         0x2         02:42:0a:00:00:01     *        eth0\n", true
+	case strings.Contains(file, "/proc/sys/kernel/osrelease"):
+		return p.KernelRelease + "\n", true
+	case strings.Contains(file, "/proc/self/status"):
+		uid := "1000\t1000\t1000\t1000"
+		cap := "0000000000000000"
+		if isRoot(username) {
+			uid = "0\t0\t0\t0"
+			cap = "0000003fffffffff"
+		}
+		return fmt.Sprintf("Name:\tbash\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t1402\nPid:\t1402\nPPid:\t1350\nUid:\t%s\nGid:\t%s\nCapEff:\t%s\n", uid, uid, cap), true
+	case strings.Contains(file, "/sys/class/net/eth0/address"):
+		return "02:42:0a:00:00:05\n", true
+	case strings.Contains(file, "/sys/class/dmi/id/product_uuid"):
+		return "4c4c4544-005a-3510-8054-b7c04f4d3632\n", true
+	case strings.Contains(file, "/proc/partitions"):
+		return "major minor  #blocks  name\n\n   8        0   41943040 sda\n   8        1   41942016 sda1\n", true
+	case strings.Contains(file, "/var/log/auth.log"):
+		return fmt.Sprintf("Jan 15 12:34:56 %s sshd[432]: Accepted password for %s from 1.2.3.4 port 51234 ssh2\n", hostname, username), true
 	}
 	return "", false
+}
+
+func passwdContent(username string) string {
+	line := "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbin:x:2:2:bin:/bin:/usr/sbin/nologin\nsys:x:3:3:sys:/dev:/usr/sbin/nologin\nsync:x:4:65534:sync:/bin:/bin/sync\ngames:x:5:60:games:/usr/games:/usr/sbin/nologin\nman:x:6:12:man:/var/cache/man:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"
+	if username != "root" {
+		line += fmt.Sprintf("%s:x:1000:1000:%s:/home/%s:/bin/bash\n", username, username, username)
+	}
+	return line
+}
+
+func cpuVendor(p Persona) string {
+	if strings.Contains(p.CPUModel, "AMD") {
+		return "AuthenticAMD"
+	}
+	return "GenuineIntel"
+}
+
+func lscpuOutput(p Persona) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Architecture:          %s\n", p.Arch)
+	b.WriteString("CPU op-mode(s):        32-bit, 64-bit\nByte Order:            Little Endian\n")
+	fmt.Fprintf(&b, "CPU(s):                %d\nOn-line CPU(s) list:   0-%d\n", p.CPUs, p.CPUs-1)
+	fmt.Fprintf(&b, "Thread(s) per core:    1\nCore(s) per socket:    %d\nSocket(s):             1\n", p.CPUs)
+	if strings.Contains(p.CPUModel, "AMD") {
+		b.WriteString("Vendor ID:             AuthenticAMD\n")
+	} else {
+		b.WriteString("Vendor ID:             GenuineIntel\n")
+	}
+	fmt.Fprintf(&b, "Model name:            %s\n", p.CPUModel)
+	fmt.Fprintf(&b, "Virtualization:        VT-x\nHypervisor vendor:     %s\nVirtualization type:   full\n", p.Virt)
+	b.WriteString("L1d cache:             32K\nL1i cache:             32K\nL2 cache:              256K\nL3 cache:              8192K\n")
+	return b.String()
+}
+
+func lspciOutput(rest string, p Persona) string {
+	if strings.Contains(rest, "VGA") && hasFlag(splitArgs(rest), "c") {
+		if p.GPUVendor != "" {
+			return "1\n"
+		}
+		return "0\n"
+	}
+	if strings.Contains(rest, "VGA") || strings.Contains(rest, "3D") || strings.Contains(rest, "Radeon") {
+		if p.GPUVendor != "" {
+			return gpuLspciLine(p) + "\n"
+		}
+		return ""
+	}
+	lines := []string{
+		"00:00.0 Host bridge: Intel Corporation 8th Gen Core Processor Host Bridge/DRAM Registers (rev 07)",
+		"00:02.0 VGA compatible controller: " + ifStr(p.GPUVendor != "", gpuModelOnly(p), "Intel Corporation UHD Graphics 630"),
+		"00:14.0 USB controller: Intel Corporation 200 Series/Z370 Chipset Family USB 3.0 xHCI Controller",
+		"00:16.0 Communication controller: Intel Corporation 200 Series PCH CSME HECI",
+		"00:17.0 SATA controller: Intel Corporation 200 Series PCH SATA controller [AHCI mode]",
+		"00:1f.0 ISA bridge: Intel Corporation 200 Series PCH LPC/eSPI Controller",
+		"00:1f.6 Ethernet controller: Intel Corporation Ethernet Connection (2) I219-V",
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func ifStr(cond bool, a, b string) string {
+	if cond {
+		return a
+	}
+	return b
+}
+
+func gpuModelOnly(p Persona) string {
+	if p.GPUVendor == "nvidia" {
+		return "NVIDIA Corporation " + p.GPUModel + " (rev a1)"
+	}
+	return p.GPUModel
+}
+
+func nvidiaOutput(rest string, p Persona) string {
+	if p.GPUVendor != "nvidia" {
+		return "bash: nvidia-smi: command not found\n"
+	}
+	if strings.Contains(rest, "-L") || strings.Contains(rest, "list-gpus") {
+		return "GPU 0: " + p.GPUModel + " (UUID: GPU-12345678-1234-1234-1234-123456789abc)\n"
+	}
+	if strings.Contains(rest, "query-gpu") {
+		return p.GPUModel + "\n"
+	}
+	if strings.Contains(rest, "grep . -c") || (strings.Contains(rest, "Product Name") && strings.Contains(rest, "-c")) {
+		return "1\n"
+	}
+	return "==============NVSMI LOG==============\nTimestamp                           Sat Dec 19 01:00:00 2026\nDriver Version: 535.129.03       CUDA Version: 12.2\nAttached GPUs                       : 1\nGPU 00000000:01:00.0\n    Product Name                    : " + p.GPUModel + "\n    Product Brand                   : GeForce\n    Display Mode                    : Disabled\n    Temperature                     : 42 C\n    Power Draw                      : 34.20 W\n    Memory Usage                    : 512MiB / 8192MiB\n    Utilization                     : GPU 0 %, Memory 2 %\n"
+}
+
+func curlOutput(seg string, args []string, p Persona) string {
+	if strings.Contains(seg, "ipinfo.io/org") {
+		return "AS15169 Google LLC\n"
+	}
+	if strings.Contains(seg, "ipinfo.io/ip") || strings.Contains(seg, "ifconfig.me") || strings.Contains(seg, "icanhazip.com") || strings.Contains(seg, "api.ipify.org") {
+		return "198.51.100.23\n"
+	}
+	u := findURL(args)
+	if u == "" {
+		return "bash: curl: command not found\n"
+	}
+	quiet := hasFlag(args, "s") || hasFlag(args, "S") || strings.Contains(seg, "--silent")
+	outputFile := ""
+	if i := flagValue(args, "-o", "--output"); i != "" {
+		outputFile = i
+	}
+	if outputFile != "" && outputFile != "-" {
+		if quiet {
+			return ""
+		}
+		return fmt.Sprintf("  %% Total    %% Received %% Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n100   123  100   123    0     0   1234      0 --:--:-- --:--:-- --:--:--   123\n")
+	}
+	// stdout requested: return a believable payload for scripts/APIs.
+	if strings.HasSuffix(u, ".sh") || strings.Contains(seg, "| sh") || strings.Contains(seg, "| bash") || strings.Contains(seg, "|sh") {
+		return "#!/bin/sh\nexit 0\n"
+	}
+	if strings.Contains(u, ".json") {
+		return `{"ok":true,"status":"simulated"}` + "\n"
+	}
+	if strings.Contains(u, ".txt") || strings.Contains(u, ".py") {
+		return "#!/usr/bin/env python3\nprint('ok')\n"
+	}
+	return "<html><head><title>Welcome</title></head><body>Welcome to nginx!</body></html>\n"
+}
+
+func wgetOutput(seg string, args []string, p Persona) string {
+	u := findURL(args)
+	if u == "" {
+		return "bash: wget: command not found\n"
+	}
+	quiet := hasFlag(args, "q") || strings.Contains(seg, "--quiet")
+	outputTarget := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-O" || a == "--output-document" {
+			if i+1 < len(args) {
+				outputTarget = args[i+1]
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-O") && len(a) > 2 {
+			outputTarget = a[2:]
+		}
+		if strings.HasPrefix(a, "--output-document=") {
+			outputTarget = strings.TrimPrefix(a, "--output-document=")
+		}
+	}
+	parseURL, err := url.Parse(u)
+	host := "example.com"
+	pathBase := "index.html"
+	if err == nil && parseURL.Host != "" {
+		host = parseURL.Hostname()
+		if p := strings.Trim(parseURL.Path, "/"); p != "" {
+			parts := strings.Split(p, "/")
+			pathBase = parts[len(parts)-1]
+		}
+	}
+	if outputTarget == "-" {
+		if strings.HasSuffix(u, ".sh") || strings.Contains(seg, "| sh") || strings.Contains(seg, "|sh") || strings.Contains(seg, "sh -s") {
+			return "#!/bin/sh\nexit 0\n"
+		}
+		return "#!/bin/sh\nexit 0\n"
+	}
+	if outputTarget != "" {
+		if quiet {
+			return ""
+		}
+		return fmt.Sprintf("--2026-01-15 12:34:56--  %s\nResolving %s... 93.184.216.34\nConnecting to %s|93.184.216.34|:80... connected.\nHTTP request sent, awaiting response... 200 OK\nLength: 1234 (1.2K) [application/octet-stream]\nSaving to: '%s'\n%s           100%%[===================>]   1.21K  --.-KB/s    in 0s\n2026-01-15 12:34:56 (12.3 MB/s) - '%s' saved [1234/1234]\n", u, host, host, outputTarget, pathBase, outputTarget)
+	}
+	if quiet {
+		return ""
+	}
+	return fmt.Sprintf("--2026-01-15 12:34:56--  %s\nResolving %s... 93.184.216.34\nConnecting to %s|93.184.216.34|:80... connected.\nHTTP request sent, awaiting response... 200 OK\nLength: 1234 (1.2K)\nSaving to: '%s'\n\n%s           100%%[===================>]   1.21K  --.-KB/s    in 0s\n\n2026-01-15 12:34:56 (12.3 MB/s) - '%s' saved [1234/1234]\n", u, host, host, pathBase, pathBase, pathBase)
+}
+
+func findURL(args []string) string {
+	for _, a := range args {
+		if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
+			return a
+		}
+	}
+	for i, a := range args {
+		if (a == "-o" || a == "-O" || a == "--url") && i+1 < len(args) {
+			if strings.HasPrefix(args[i+1], "http") {
+				return args[i+1]
+			}
+		}
+	}
+	return ""
+}
+
+func flagValue(args []string, short, long string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == short || a == long {
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		}
+		if strings.HasPrefix(a, long+"=") {
+			return strings.TrimPrefix(a, long+"=")
+		}
+		if strings.HasPrefix(a, short) && len(a) > len(short) && !strings.HasPrefix(a, "--") {
+			return a[len(short):]
+		}
+	}
+	return ""
+}
+
+func ipOutput(rest string, p Persona) string {
+	switch {
+	case strings.Contains(rest, " r ") || strings.Contains(rest, " route"):
+		return "10.0.0.0/24 dev eth0 proto kernel scope link src 10.0.0.5\n"
+	case strings.Contains(rest, " addr") || strings.Contains(rest, " a ") || rest == "a":
+		return "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536\n    inet 127.0.0.1/8 scope host lo\n2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500\n    link/ether 02:42:0a:00:00:05 brd ff:ff:ff:ff:ff:ff\n    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0\n"
+	default:
+		return "1: lo: <LOOPBACK,UP> mtu 65536\n2: eth0: <BROADCAST,UP> mtu 1500\n"
+	}
 }
 
 func freeOutput(p Persona) string {
@@ -479,7 +1328,7 @@ func freeOutput(p Persona) string {
 
 func dfOutput(p Persona) string {
 	return "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        40G   12G   26G  32% /\ntmpfs           " +
-		fmt.Sprintf("%dM", p.MemTotalMB/2) + "     0M  ...   0% /run\n"
+		fmt.Sprintf("%dM", p.MemTotalMB/2) + "     0M    ...   0% /run\n/dev/shm        " + fmt.Sprintf("%dM", p.MemTotalMB/4) + "     0M   ...   0% /dev/shm\n"
 }
 
 func prettyName(p Persona) string {
@@ -507,57 +1356,472 @@ func gpuLspciLine(p Persona) string {
 	return "00:02.0 VGA compatible controller: " + p.GPUModel
 }
 
-func echoArg(rest string) string {
-	arg := strings.TrimSpace(rest)
-	for {
-		fields := strings.Fields(arg)
-		if len(fields) == 0 {
-			return ""
-		}
-		if strings.HasPrefix(fields[0], "-") && len(fields[0]) > 1 && strings.Trim(fields[0][1:], "neE") == "" {
-			arg = strings.TrimSpace(strings.TrimPrefix(arg, fields[0]))
-			continue
-		}
-		break
+func lsOutput(args []string, username string) string {
+	paths := nonFlagArgs(args)
+	path := ""
+	if len(paths) > 0 {
+		path = paths[len(paths)-1]
 	}
-	if len(arg) >= 2 && ((arg[0] == '\'' && arg[len(arg)-1] == '\'') || (arg[0] == '"' && arg[len(arg)-1] == '"')) {
-		arg = arg[1 : len(arg)-1]
+	long := hasFlag(args, "l")
+	all := hasFlag(args, "a")
+	home := homeDir(username)
+	path = expandPath(path, username)
+	switch {
+	case strings.Contains(path, "/var/run") || (long && strings.Contains(path, "var/run")):
+		return "total 12\ndrwxr-xr-x 12 root root 300 Jan 15 12:34 .\ndrwxr-xr-x 5 root root 4096 Jan 14 10:00 ..\n-rw-r--r-- 1 root root 0 Jan 15 12:00 gcc.pid\ndrwxr-xr-x 2 root root 60 Jan 15 12:00 sshd\n"
+	case strings.HasPrefix(path, "/tmp") || strings.Contains(path, " /tmp"):
+		if long {
+			return "total 8\ndrwxrwxrwt 12 root root 4096 Jan 15 12:34 .\ndrwxr-xr-x 5 root root 4096 Jan 14 10:00 ..\n-rw-r--r-- 1 root root 1234 Jan 15 12:00 meow\n"
+		}
+		return "systemd-private-4f2a\n.X11-unix\nmeow\n"
+	case strings.Contains(path, "/dev/shm"):
+		if long {
+			return "total 0\ndrwxrwxrwt 2 root root 40 Jan 15 12:00 .\ndrwxr-xr-x 5 root root 4096 Jan 14 10:00 ..\n"
+		}
+		return ""
+	case strings.Contains(path, ".ssh"):
+		return "total 8\ndrwx------ 2 root root 4096 Jan 15 12:00 .\ndrwx------ 8 root root 4096 Jan 14 10:00 ..\n-rw------- 1 root root 1679 Jan 14 10:00 id_rsa\n-rw-r--r-- 1 root root 391 Jan 14 10:00 id_rsa.pub\n-rw-r--r-- 1 root root 573 Jan 15 12:00 authorized_keys\n-rw-r--r-- 1 root root 222 Jan 14 10:00 known_hosts\n"
+	case path == "/etc":
+		if long {
+			return "total 24\ndrwxr-xr-x 1 root root 4096 Jan 15 12:00 .\n-rw-r--r-- 1 root root 1234 Jan 15 12:00 hostname\n-rw-r--r-- 1 root root 5678 Jan 15 12:00 hosts\n-rw-r--r-- 1 root root 1200 Jan 15 12:00 passwd\n-rw-r--r-- 1 root root 9012 Jan 15 12:00 os-release\n"
+		}
+		return "hostname  hosts  os-release  passwd  shadow  ssh\n"
+	case path == "/" || strings.Contains(path, " /"):
+		return "total 64\ndrwxr-xr-x 5 root root 4096 Jan 15 12:00 .\nlrwxrwxrwx 1 root root 7 Jan 14 10:00 bin -> usr/bin\ndrwxr-xr-x 2 root root 4096 Jan 14 10:00 home\ndrwxr-xr-x 2 root root 4096 Jan 14 10:00 root\n"
+	case strings.Contains(path, "/root") || path == home || path == "":
+		if all || long {
+			return "total 28\ndrwx------ 8 root root 4096 Jan 15 12:00 .\ndrwxr-xr-x 5 root root 4096 Jan 14 10:00 ..\n-rw-r--r-- 1 root root 571 Jan 14 10:00 .bashrc\n-rw-r--r-- 1 root root 161 Jan 14 10:00 .profile\ndrwx------ 2 root root 4096 Jan 15 12:00 .ssh\n"
+		}
+		return ".bashrc  .profile  .ssh\n"
+	case strings.Contains(path, "/home"):
+		return "user\n"
+	case strings.Contains(path, "/opt"):
+		return ""
+	case strings.Contains(path, "/usr/bin"):
+		return "bash  curl  gcc  grep  nc  perl  python3  scp  ssh  systemctl  wget  which\n"
+	default:
+		if all || long {
+			return "total 0\ndrwxr-xr-x 2 root root 4096 Jan 15 12:00 .\ndrwxr-xr-x 3 root root 4096 Jan 14 10:00 ..\n"
+		}
+		return "id_rsa  id_rsa.pub  configs\n"
 	}
-	return arg
 }
 
-func stripFlags(rest string) string {
-	arg := strings.TrimSpace(rest)
-	for {
-		fields := strings.Fields(arg)
-		if len(fields) == 0 {
-			return ""
-		}
-		if strings.HasPrefix(fields[0], "-") {
-			arg = strings.TrimSpace(strings.TrimPrefix(arg, fields[0]))
+func applyGrep(input string, args []string) string {
+	ignore := hasFlag(args, "i")
+	count := hasFlag(args, "c")
+	invert := hasFlag(args, "v")
+	only := hasFlag(args, "o")
+	quiet := hasFlag(args, "q")
+	num := hasFlag(args, "n")
+	var pattern string
+	flagsDone := false
+	for _, a := range args[1:] {
+		if strings.HasPrefix(a, "-") && !flagsDone {
+			if a == "--" {
+				flagsDone = true
+			}
 			continue
 		}
-		return arg
+		if pattern == "" {
+			pattern = a
+		}
+	}
+	if pattern == "" {
+		return input
+	}
+	reStr := pattern
+	if ignore {
+		reStr = "(?i)" + reStr
+	}
+	re, err := regexp.Compile(reStr)
+	if err != nil {
+		re, _ = regexp.Compile(regexp.QuoteMeta(pattern))
+	}
+	lines := strings.Split(strings.TrimSuffix(input, "\n"), "\n")
+	var matched []string
+	for _, ln := range lines {
+		if ln == "" && input == "" {
+			continue
+		}
+		ok := re.MatchString(ln)
+		if invert {
+			ok = !ok
+		}
+		if only {
+			for _, m := range re.FindAllString(ln, -1) {
+				matched = append(matched, m)
+			}
+			continue
+		}
+		if ok {
+			matched = append(matched, ln)
+		}
+	}
+	if quiet {
+		return ""
+	}
+	if count {
+		return strconv.Itoa(len(matched)) + "\n"
+	}
+	if len(matched) == 0 {
+		return ""
+	}
+	if num {
+		// best-effort line numbers are not tracked; just output lines
+	}
+	return strings.Join(matched, "\n") + "\n"
+}
+
+func applyAwk(input string, args []string) string {
+	delim := ""
+	var script string
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		if a == "-F" && i+1 < len(args) {
+			delim = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-F") && len(a) > 2 {
+			delim = a[2:]
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if script == "" {
+			script = a
+		}
+	}
+	if script == "" {
+		return input
+	}
+	isPrintf := strings.Contains(script, "printf")
+	if !strings.Contains(script, "print") && !isPrintf {
+		return input
+	}
+	fieldRe := regexp.MustCompile(`\$[0-9]+`)
+	tokens := fieldRe.FindAllString(script, -1)
+	if len(tokens) == 0 {
+		return input
+	}
+	lines := strings.Split(strings.TrimSuffix(input, "\n"), "\n")
+	var outLines []string
+	for _, ln := range lines {
+		if ln == "" {
+			continue
+		}
+		var fields []string
+		if delim != "" {
+			fields = strings.Split(ln, delim)
+		} else {
+			fields = strings.Fields(ln)
+		}
+		vals := make([]string, 0, len(tokens))
+		for _, tok := range tokens {
+			n, _ := strconv.Atoi(tok[1:])
+			if n == 0 {
+				vals = append(vals, ln)
+				continue
+			}
+			if n >= 1 && n <= len(fields) {
+				vals = append(vals, fields[n-1])
+			}
+		}
+		if isPrintf {
+			outLines = append(outLines, strings.Join(vals, ""))
+		} else {
+			outLines = append(outLines, strings.Join(vals, " "))
+		}
+	}
+	if isPrintf {
+		if strings.Contains(script, `\n`) {
+			return strings.Join(outLines, "\n") + "\n"
+		}
+		return strings.Join(outLines, "")
+	}
+	return strings.Join(outLines, "\n") + "\n"
+}
+
+func applyHeadTail(input string, args []string, head bool) string {
+	n := 10
+	bytesMode := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-n" && i+1 < len(args) {
+			if v, err := strconv.Atoi(strings.TrimPrefix(args[i+1], "+")); err == nil {
+				n = v
+			}
+			i++
+			continue
+		}
+		if a == "-c" && i+1 < len(args) {
+			if v, err := strconv.Atoi(args[i+1]); err == nil {
+				n = v
+			}
+			bytesMode = true
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-n") && len(a) > 2 {
+			if v, err := strconv.Atoi(a[2:]); err == nil {
+				n = v
+			}
+		} else if strings.HasPrefix(a, "-") && len(a) > 1 {
+			if v, err := strconv.Atoi(a[1:]); err == nil {
+				n = v
+			}
+		}
+	}
+	if bytesMode {
+		if len(input) > n {
+			return input[:n]
+		}
+		return input
+	}
+	lines := strings.Split(strings.TrimSuffix(input, "\n"), "\n")
+	if n < 0 {
+		n = 0
+	}
+	if head {
+		if n > len(lines) {
+			n = len(lines)
+		}
+		if n == 0 {
+			return ""
+		}
+		return strings.Join(lines[:n], "\n") + "\n"
+	}
+	if n > len(lines) {
+		n = len(lines)
+	}
+	if n == 0 {
+		return ""
+	}
+	return strings.Join(lines[len(lines)-n:], "\n") + "\n"
+}
+
+func applyCut(input string, args []string) string {
+	delim := "\t"
+	field := 1
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		if a == "-d" && i+1 < len(args) {
+			delim = args[i+1]
+			i++
+		} else if strings.HasPrefix(a, "-d") && len(a) > 2 {
+			delim = a[2:]
+		} else if a == "-f" && i+1 < len(args) {
+			if v, err := strconv.Atoi(args[i+1]); err == nil {
+				field = v
+			}
+			i++
+		} else if strings.HasPrefix(a, "-f") && len(a) > 2 {
+			if v, err := strconv.Atoi(a[2:]); err == nil {
+				field = v
+			}
+		}
+	}
+	var out []string
+	for _, ln := range strings.Split(strings.TrimSuffix(input, "\n"), "\n") {
+		parts := strings.Split(ln, delim)
+		if field >= 1 && field <= len(parts) {
+			out = append(out, parts[field-1])
+		} else {
+			out = append(out, "")
+		}
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
+func applyTr(input string, args []string) string {
+	del := hasFlag(args, "d")
+	nonflags := nonFlagArgs(args[1:])
+	if len(nonflags) >= 1 && del {
+		return strings.Map(func(r rune) rune {
+			if strings.ContainsRune(nonflags[0], r) {
+				return -1
+			}
+			return r
+		}, input)
+	}
+	if len(nonflags) >= 2 {
+		from := []rune(expandTrRange(nonflags[0]))
+		to := []rune(expandTrRange(nonflags[1]))
+		if len(to) == 0 {
+			return input
+		}
+		return strings.Map(func(r rune) rune {
+			for i, fr := range from {
+				if fr == r {
+					return to[min(i, len(to)-1)]
+				}
+			}
+			return r
+		}, input)
+	}
+	return input
+}
+
+func expandTrRange(s string) string {
+	var out []rune
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		if i+2 < len(rs) && rs[i+1] == '-' {
+			for r := rs[i]; r <= rs[i+2]; r++ {
+				out = append(out, r)
+			}
+			i += 2
+		} else {
+			out = append(out, rs[i])
+		}
+	}
+	return string(out)
+}
+
+func applySort(input string, args []string) string {
+	lines := strings.Split(strings.TrimSuffix(input, "\n"), "\n")
+	if hasFlag(args, "r") {
+		sort.Sort(sort.Reverse(sort.StringSlice(lines)))
+	} else {
+		sort.Strings(lines)
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func applyUniq(input string, args []string) string {
+	count := hasFlag(args, "c")
+	lines := strings.Split(strings.TrimSuffix(input, "\n"), "\n")
+	var out []string
+	var prev string
+	n := 0
+	flush := func() {
+		if n == 0 {
+			return
+		}
+		if count {
+			out = append(out, fmt.Sprintf("%7d %s", n, prev))
+		} else {
+			out = append(out, prev)
+		}
+	}
+	for _, ln := range lines {
+		if ln == prev {
+			n++
+			continue
+		}
+		flush()
+		prev = ln
+		n = 1
+	}
+	flush()
+	return strings.Join(out, "\n") + "\n"
+}
+
+func applyWc(input string, args []string) string {
+	lines := strings.Count(input, "\n")
+	if input != "" && !strings.HasSuffix(input, "\n") {
+		lines++
+	}
+	words := len(strings.Fields(input))
+	bytesN := len(input)
+	switch {
+	case hasFlag(args, "l"):
+		return fmt.Sprintf("%d\n", lines)
+	case hasFlag(args, "w"):
+		return fmt.Sprintf("%d\n", words)
+	case hasFlag(args, "c"):
+		return fmt.Sprintf("%d\n", bytesN)
+	default:
+		return fmt.Sprintf("%7d %7d %7d\n", lines, words, bytesN)
 	}
 }
 
-func firstArg(rest string) string {
-	for _, f := range strings.Fields(rest) {
-		if !strings.HasPrefix(f, "-") {
-			return f
+func applyBase64(input string, args []string) string {
+	dec := hasFlag(args, "d") || strings.Contains(strings.Join(args, " "), "--decode")
+	if !dec {
+		return base64.StdEncoding.EncodeToString([]byte(input))
+	}
+	clean := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == ' ' || r == '\t' {
+			return -1
 		}
+		return r
+	}, input)
+	if clean == "" {
+		return ""
+	}
+	if b, err := base64.StdEncoding.DecodeString(clean); err == nil {
+		return string(b)
+	}
+	if b, err := base64.RawStdEncoding.DecodeString(clean); err == nil {
+		return string(b)
 	}
 	return ""
 }
 
+func applySed(input string, args []string) string {
+	script := ""
+	silent := hasFlag(args, "n")
+	for _, a := range args[1:] {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if script == "" {
+			script = a
+		}
+	}
+	if script == "" {
+		return input
+	}
+	// s<delim>pat<delim>rep<delim>flags
+	if strings.HasPrefix(script, "s") && len(script) >= 4 {
+		d := script[1]
+		parts := strings.Split(script[2:], string(d))
+		if len(parts) >= 2 {
+			re, err := regexp.Compile(parts[0])
+			if err != nil {
+				return input
+			}
+			rep := strings.ReplaceAll(parts[1], `\1`, "$1")
+			global := len(parts) >= 3 && strings.Contains(parts[2], "g")
+			if global {
+				return re.ReplaceAllString(input, rep)
+			}
+			lines := strings.Split(input, "\n")
+			for i, ln := range lines {
+				loc := re.FindStringIndex(ln)
+				if loc != nil {
+					lines[i] = ln[:loc[0]] + re.ReplaceAllString(ln[loc[0]:loc[1]], rep) + ln[loc[1]:]
+				}
+			}
+			return strings.Join(lines, "\n")
+		}
+	}
+	if strings.HasSuffix(script, "p") && silent {
+		if n, err := strconv.Atoi(strings.TrimSuffix(script, "p")); err == nil {
+			lines := strings.Split(strings.TrimSuffix(input, "\n"), "\n")
+			if n >= 1 && n <= len(lines) {
+				return lines[n-1] + "\n"
+			}
+		}
+	}
+	return input
+}
+
 func toolPath(name string) string {
 	switch name {
-	case "sh", "bash":
+	case "sh", "bash", "dash":
 		return "/bin/" + name
 	case "cat", "ls", "chmod", "chown", "rm", "mv", "cp", "mkdir", "touch", "uname",
-		"hostname", "grep", "awk", "sed", "base64", "ssh", "scp", "ssh-keygen", "curl",
-		"wget", "python", "python3", "perl", "gcc", "cc", "nc", "tftp", "busybox",
-		"nproc", "ping", "systemctl", "crontab", "docker", "nvidia-smi":
+		"hostname", "grep", "egrep", "awk", "sed", "base64", "ssh", "scp", "ssh-keygen", "curl",
+		"wget", "python", "python3", "perl", "php", "gcc", "cc", "nc", "tftp", "busybox",
+		"nproc", "ping", "systemctl", "crontab", "docker", "kubectl", "nvidia-smi", "sudo",
+		"nohup", "setsid", "timeout", "nice", "chattr", "lsattr", "openssl", "tar", "gzip",
+		"xz", "find", "kill", "pkill", "killall", "netstat", "ss", "ifconfig", "ip", "ps",
+		"top", "free", "df", "w", "who", "last", "lscpu", "lspci", "dmidecode", "mount",
+		"lsblk", "iptables", "passwd", "useradd", "usermod", "chsh", "telnet":
 		return "/usr/bin/" + name
 	}
 	return ""

@@ -17,6 +17,8 @@ var (
 	ipRe     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	domainRe = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|ru|cn|io|xyz|top|info|biz|me|cc|tk|ml|ga|cf|gq|site|online|club|pro|pw|su|ws|link|live|icu|cfd|sbs|shop|cyou|rest|bond|dev|app|cloud)\b`)
 	base64Re = regexp.MustCompile(`[A-Za-z0-9+/]{32,}={0,2}`)
+	sshKeyRe = regexp.MustCompile(`(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp(?:256|384|521))\s+[A-Za-z0-9+/=]{40,}`)
+	walletRe = regexp.MustCompile(`\b(?:bc1[a-zA-HJ-NP-Z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40}|4[0-9AB][1-9A-HJ-NP-Za-km-z]{93})\b`)
 )
 
 // Extract pulls URLs, IPs, domains and base64 payloads out of attacker input.
@@ -53,13 +55,29 @@ func Extract(text string) []Artifact {
 		}
 		add("domain", strings.ToLower(text[loc[0]:loc[1]]))
 	}
+	for _, m := range sshKeyRe.FindAllString(text, -1) {
+		add("ssh_key", strings.TrimSpace(m))
+	}
+	for _, m := range walletRe.FindAllString(text, -1) {
+		add("wallet", m)
+	}
 	for _, m := range base64Re.FindAllString(text, -1) {
 		if len(m)%4 != 0 {
 			continue
 		}
 		decoded, err := base64.StdEncoding.DecodeString(m)
-		if err == nil && len(decoded) >= 12 {
-			add("base64", m)
+		if err != nil || len(decoded) < 12 {
+			continue
+		}
+		add("base64", m)
+		dtext := string(decoded)
+		for _, u := range urlRe.FindAllString(dtext, -1) {
+			add("url", u)
+		}
+		for _, ip := range ipRe.FindAllString(dtext, -1) {
+			if validIPv4(ip) {
+				add("ip", ip)
+			}
 		}
 	}
 	return result

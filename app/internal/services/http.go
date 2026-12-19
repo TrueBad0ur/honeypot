@@ -56,7 +56,7 @@ func readBody(r *http.Request) string {
 	return string(b)
 }
 
-func (l *requestLogger) logRequest(r *http.Request, body string, status int, response string) {
+func (l *requestLogger) logRequest(r *http.Request, body string, status int, response string, extra map[string]string) {
 	ip := splitAddr(r.RemoteAddr)
 	if len(response) > maxLogResponse {
 		response = response[:maxLogResponse] + "...[truncated]"
@@ -73,6 +73,7 @@ func (l *requestLogger) logRequest(r *http.Request, body string, status int, res
 		Body:      body,
 		Response:  response,
 		Artifacts: loot.Extract(body + " " + r.URL.RequestURI()),
+		Extra:     extra,
 	}
 	if err := l.log.Write(ev); err != nil {
 		// Best-effort: never crash a honeypot listener because logging failed.
@@ -81,6 +82,10 @@ func (l *requestLogger) logRequest(r *http.Request, body string, status int, res
 }
 
 func respond(w http.ResponseWriter, r *http.Request, l *requestLogger, reqBody string, status int, contentType string, body string, headers map[string]string) {
+	respondExtra(w, r, l, reqBody, status, contentType, body, headers, nil)
+}
+
+func respondExtra(w http.ResponseWriter, r *http.Request, l *requestLogger, reqBody string, status int, contentType string, body string, headers map[string]string, extra map[string]string) {
 	for k, v := range headers {
 		w.Header().Set(k, v)
 	}
@@ -91,7 +96,7 @@ func respond(w http.ResponseWriter, r *http.Request, l *requestLogger, reqBody s
 	if body != "" {
 		_, _ = io.WriteString(w, body)
 	}
-	l.logRequest(r, reqBody, status, body)
+	l.logRequest(r, reqBody, status, body, extra)
 }
 
 func jsonContentType(r *http.Request) string {

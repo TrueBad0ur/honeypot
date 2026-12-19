@@ -9,11 +9,11 @@ All services emulate plausible responses and record attacker requests. Nothing s
 | Service | Host port (compose) | Container port | Emulated endpoints |
 | --- | --- | --- | --- |
 | SSH | 22 | 2222 | Fake shell with personas; captures password, public key and keyboard-interactive auth |
-| Ollama API | 11434 | 11434 | `/api/tags`, `/api/version`, `/api/ps`, `/api/generate`, `/api/chat`, `/api/pull`, `/api/show`, `/v1/models`, `/v1/chat/completions` |
-| Docker Engine API | 2375 | 2375 | `/_ping`, `/version`, `/info`, `/containers/json`, `/containers/create`, `/containers/{id}/start`, `/exec/...`, `/images/json`, `/images/create` |
-| Jenkins | 8080 | 8080 | `/`, `/login`, `/j_spring_security_check`, `GET/POST /script`, `POST /scriptText`, `/crumbIssuer/api/json` |
-| Kubernetes API | 6443 | 6443 | HTTPS self-signed: `/version`, `/api`, `/api/v1/{pods,secrets,namespaces,nodes,configmaps}`, `POST/PUT/PATCH/DELETE` |
-| Kubelet | 10250 | 10250 | HTTPS self-signed: `/pods`, `/metrics`, `/healthz`, `/exec/{ns}/{pod}/{container}?command=...`, `/run/...`, `/containerLogs/...` |
+| Ollama API | 11434 | 11434 | `/api/tags`, `/api/version`, `/api/ps`, `/api/generate`, `/api/chat`, `/api/pull`, `/api/create`, `/api/push`, `/api/show`, `/api/blobs/{digest}`, `/v1/models`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings`, `/api/embed` |
+| Docker Engine API | 2375 | 2375 | `/_ping`, `/version`, `/info`, `/system/df`, `/containers/{json,create,start,stop,logs,stats,top,exec,archive}`, `/images/{json,create,search}`, `/build`, `/networks`, `/volumes`, `/secrets`, `/swarm`, `/auth` |
+| Jenkins | 8080 | 8080 | `/`, `/login`, `/j_spring_security_check`, `GET/POST /script`, `POST /scriptText`, `/crumbIssuer/api/json`, `/api/json`, `/computer/api/json`, `/queue/api/json`, `/pluginManager/api/json`, `/job/*`, `/user/*`; URL-encoded `script=` decoded before logging |
+| Kubernetes API | 6443 | 6443 | HTTPS self-signed: `/version`, `/api`, `/apis`, `/apis/{group}/{version}`, `/openapi/*`, `/api/v1/{pods,secrets,namespaces,nodes,serviceaccounts,configmaps}`, serviceaccount token requests, RBAC/deployments, `POST/PUT/PATCH/DELETE` |
+| Kubelet | 10250 | 10250 | HTTPS self-signed: `/pods`, `/runningpods/`, `/configz`, `/metrics`, `/metrics/{probes,cadvisor}`, `/stats/*`, `/healthz`, `/exec/{ns}/{pod}/{container}?command=...`, legacy `/run/{ns}/{pod}/{container}` (form `cmd=`), `/containerLogs/...` |
 | Log viewer | 5 | 8443 | HTTPS self-signed, HTTP Basic Auth (`VIEWER_USER` / `VIEWER_PASSWORD`) |
 
 SSH, Ollama, Docker and Jenkins listen on plain TCP/HTTP; Kubernetes API and kubelet use self-signed TLS so TLS-aware scanners get a valid handshake. Ports can be changed or disabled (`0`) with `--ollama-port`, `--docker-port`, `--jenkins-port`, `--kube-api-port`, `--kubelet-port`, `--viewer-port`.
@@ -31,7 +31,7 @@ Host paths when running with Docker (mounted into `/project`):
   - `jenkins.jsonl` — Jenkins requests
   - `kubernetes.jsonl` — Kubernetes API and kubelet requests
 
-Every JSONL file rotates at 16 MB, keeping 3 backups. Each line is one JSON event: `time`, `service`, `remote_ip` (IP only, no client source port), `protocol`, `method`, `path`, `status`, `headers` (User-Agent, Authorization, Content-Type, Host, X-Forwarded-For, X-Api-Key, Cookie, Accept), `body` (up to 64 KB), `response` (up to 8 KB), extracted `artifacts` (URLs, domains, IPs, base64 payloads) and `extra` fields (SSH session id, client version, persona, username).
+Every JSONL file rotates at 16 MB, keeping 3 backups. Each line is one JSON event: `time`, `service`, `remote_ip` (IP only, no client source port), `protocol`, `method`, `path`, `status`, `headers` (User-Agent, Authorization, Content-Type, Host, X-Forwarded-For, X-Api-Key, Cookie, Accept), `body` (up to 64 KB), `response` (up to 8 KB), extracted `artifacts` (URLs, domains, IPs, base64 payloads including URLs decoded from base64, SSH public keys, crypto wallets) and `extra` fields (SSH session id, client version, persona, username, Docker image/cmd/binds/privileged, Jenkins credentials, kubelet command).
 
 ## Web viewer (HTTPS on port 5)
 
@@ -63,14 +63,6 @@ docker compose up -d --build
 ```
 
 Compose publishes host ports `22`, `11434`, `2375`, `8080`, `6443`, `10250` and `5` (viewer), and mounts `app/db/`, `app/keys/`, `app/logs/`.
-
-Without compose:
-
-```sh
-export VIEWER_USER=admin
-export VIEWER_PASSWORD=change-me-please
-bash run.sh
-```
 
 The container runs as UID `1000`; when creating the mounted directories manually on the host, make sure they are writable by that UID (`chown -R 1000:1000 app/db app/keys app/logs`).
 
@@ -112,7 +104,8 @@ Defaults: Ollama `11434`, Docker `2375`, Jenkins `8080`, Kubernetes API `6443`, 
 ## Fake shell (SSH)
 
 - Deterministic persona per SSH session: Debian 12 x64, Ubuntu 22 x64, Alpine 3.19 arm64, CentOS 7 x64 + NVIDIA, Ubuntu 20 x64 + NVIDIA.
-- Emulates bot-relevant commands (`uname`, `cat /etc/os-release`, `/proc/*`, `free`, `df`, `lscpu`, `lspci`, `nvidia-smi`, `systemd-detect-virt`, `crontab`, `ps`, `ss`, `wget`/`curl` and more) plus shell operators `;`, `&&`, `||`, `|` outside quotes.
+- Emulates bot-relevant commands (`uname` with flags, `cat /etc/*`, `/proc/*`, `/sys/*`, `free`, `df`, `lscpu`, `lspci`, `nvidia-smi` incl. GPU query pipelines, `systemd-detect-virt`, `crontab`, `ps`, `ss`, `ip`, `wget`/`curl` with real URL/`-O`/quiet flags, `sudo`/`sh -c`, write-tests, `busybox` and more).
+- Shell parsing supports `;`, `&&`, `||`, pipes `|` with `grep`/`egrep`/`awk`/`head`/`tail`/`cut`/`tr`/`sort`/`uniq`/`wc`/`sed`/`base64 -d`, redirections, `echo -e` hex/octal escapes (e.g. `echo -e "\x6F\x6B"` → `ok`) and recursive `sudo`/`sh -c`/decoded base64 scripts.
 - Accepts password, public key and keyboard-interactive auth; records credentials, key fingerprint/authorized key, client version and commands.
 
 ## Offline viewer
