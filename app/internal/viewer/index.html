@@ -79,14 +79,14 @@
   .session-ids { margin-bottom:10px; font-size:11px; color:var(--muted); }
   .session-ids pre { margin-top:4px; max-height:160px; }
   .term-timeline { display:flex; flex-direction:column; gap:10px; }
-  .term-line { display:grid; grid-template-columns:78px 1fr; gap:10px; align-items:baseline; }
-  .term-time { color:var(--muted); font-size:11px; white-space:nowrap; }
+  .term-line { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:start; }
+  .term-time { color:var(--muted); font-size:11px; white-space:nowrap; font-variant-numeric:tabular-nums; padding-top:1px; }
   .term-main { min-width:0; }
-  .term-cmd { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; }
-  .term-prompt { color:var(--good); font-weight:700; }
-  .term-num { color:var(--muted); font-size:11px; }
-  .term-cmd-text { font-weight:600; white-space:pre-wrap; word-break:break-all; }
-  .term-kind { font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--accent); margin-right:4px; }
+  .term-cmd { min-width:0; line-height:1.5; word-break:break-all; }
+  .term-prompt { display:inline-block; color:var(--good); font-weight:700; margin-right:6px; }
+  .term-num { display:inline-block; color:var(--muted); font-size:11px; margin-right:6px; }
+  .term-cmd-text { white-space:pre-wrap; word-break:break-all; font-weight:600; }
+  .term-kind { display:inline-block; font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--accent); margin-right:8px; }
   .term-kind.login { color:#d2a8ff; }
   .term-kind.upload { color:var(--warn); }
   .term-kind.env, .term-kind.pty, .term-kind.subsystem { color:var(--muted); }
@@ -245,6 +245,14 @@ function fmtLocal(ts) {
   const d = new Date(Number(ts) * 1000);
   if (isNaN(d.getTime())) return '';
   return d.toLocaleString();
+}
+
+function fmtClock(ts) {
+  if (!ts) return '';
+  const d = new Date(Number(ts) * 1000);
+  if (isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
 }
 
 function fmtUTC(ts) {
@@ -601,7 +609,9 @@ function sessionSummaryBlock(g, events) {
 
 function timelineRow(ev, commandNumber) {
   const line = el('div', null, 'term-line');
-  line.appendChild(el('span', fmtLocal(ev.time), 'term-time'));
+  const timeEl = el('span', fmtClock(ev.time), 'term-time');
+  timeEl.title = fmtLocal(ev.time);
+  line.appendChild(timeEl);
   const main = el('div', null, 'term-main');
   const ex = ev.extra || {};
 
