@@ -7,9 +7,9 @@ import (
 )
 
 type Artifact struct {
-	Type    string
-	Value   string
-	Context string
+	Type    string `json:"type"`
+	Value   string `json:"value"`
+	Context string `json:"context,omitempty"`
 }
 
 var (

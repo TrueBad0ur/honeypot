@@ -132,17 +132,16 @@ func (s *Server) logAuthEvent(ctx ssh.Context, method, body, pubKey string) {
 	if s.log == nil {
 		return
 	}
-	ip, port := remoteHostPort(ctx.RemoteAddr())
+	ip, _ := remoteHostPort(ctx.RemoteAddr())
 	ev := servicelog.Event{
-		Time:       time.Now().Unix(),
-		Service:    "ssh",
-		RemoteIP:   ip,
-		RemotePort: port,
-		Protocol:   "ssh",
-		Method:     method,
-		Path:       ctx.User(),
-		Status:     200,
-		Body:       body,
+		Time:     time.Now().Unix(),
+		Service:  "ssh",
+		RemoteIP: ip,
+		Protocol: "ssh",
+		Method:   method,
+		Path:     ctx.User(),
+		Status:   200,
+		Body:     body,
 		Extra: map[string]string{
 			"session_id":     ctx.SessionID(),
 			"client_version": ctx.ClientVersion(),
@@ -233,19 +232,18 @@ func (s *Server) logCommand(sess ssh.Session, command, response string) {
 		log.Println("log command:", err)
 	}
 	if s.log != nil {
-		ip, port := remoteHostPort(sess.RemoteAddr())
+		ip, _ := remoteHostPort(sess.RemoteAddr())
 		if err := s.log.Write(servicelog.Event{
-			Time:       ts,
-			Service:    "ssh",
-			RemoteIP:   ip,
-			RemotePort: port,
-			Protocol:   "ssh",
-			Method:     "command",
-			Path:       command,
-			Status:     200,
-			Body:       command,
-			Response:   response,
-			Artifacts:  loot.Extract(command),
+			Time:      ts,
+			Service:   "ssh",
+			RemoteIP:  ip,
+			Protocol:  "ssh",
+			Method:    "command",
+			Path:      command,
+			Status:    200,
+			Body:      command,
+			Response:  response,
+			Artifacts: loot.Extract(command),
 			Extra: map[string]string{
 				"username":   sess.User(),
 				"session_id": sid,

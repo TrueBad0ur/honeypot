@@ -31,7 +31,7 @@ Host paths when running with Docker (mounted into `/project`):
   - `jenkins.jsonl` — Jenkins requests
   - `kubernetes.jsonl` — Kubernetes API and kubelet requests
 
-Every JSONL file rotates at 16 MB, keeping 3 backups. Each line is one JSON event: `time`, `service`, `remote_ip`, `remote_port`, `protocol`, `method`, `path`, `status`, `headers` (User-Agent, Authorization, Content-Type, Host, X-Forwarded-For, X-Api-Key, Cookie, Accept), `body` (up to 64 KB), `response` (up to 8 KB), extracted `artifacts` (URLs, domains, IPs, base64 payloads) and `extra` fields (SSH session id, client version, persona, username).
+Every JSONL file rotates at 16 MB, keeping 3 backups. Each line is one JSON event: `time`, `service`, `remote_ip` (IP only, no client source port), `protocol`, `method`, `path`, `status`, `headers` (User-Agent, Authorization, Content-Type, Host, X-Forwarded-For, X-Api-Key, Cookie, Accept), `body` (up to 64 KB), `response` (up to 8 KB), extracted `artifacts` (URLs, domains, IPs, base64 payloads) and `extra` fields (SSH session id, client version, persona, username).
 
 ## Web viewer (HTTPS on port 5)
 

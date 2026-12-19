@@ -23,19 +23,18 @@ const (
 
 // Event is one recorded interaction with a honeypot service.
 type Event struct {
-	Time       int64             `json:"time"`
-	Service    string            `json:"service"`
-	RemoteIP   string            `json:"remote_ip,omitempty"`
-	RemotePort string            `json:"remote_port,omitempty"`
-	Protocol   string            `json:"protocol,omitempty"`
-	Method     string            `json:"method,omitempty"`
-	Path       string            `json:"path,omitempty"`
-	Status     int               `json:"status,omitempty"`
-	Headers    map[string]string `json:"headers,omitempty"`
-	Body       string            `json:"body,omitempty"`
-	Response   string            `json:"response,omitempty"`
-	Artifacts  []loot.Artifact   `json:"artifacts,omitempty"`
-	Extra      map[string]string `json:"extra,omitempty"`
+	Time      int64             `json:"time"`
+	Service   string            `json:"service"`
+	RemoteIP  string            `json:"remote_ip,omitempty"`
+	Protocol  string            `json:"protocol,omitempty"`
+	Method    string            `json:"method,omitempty"`
+	Path      string            `json:"path,omitempty"`
+	Status    int               `json:"status,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Body      string            `json:"body,omitempty"`
+	Response  string            `json:"response,omitempty"`
+	Artifacts []loot.Artifact   `json:"artifacts,omitempty"`
+	Extra     map[string]string `json:"extra,omitempty"`
 }
 
 type Log struct {

@@ -145,7 +145,7 @@ function detailsCell(ev) {
   if (hasArt) {
     const div = document.createElement('div');
     div.style.marginTop = '6px';
-    ev.artifacts.forEach(a => div.appendChild(make('span', a.type + ': ' + a.value, 'tag')));
+    ev.artifacts.forEach(a => div.appendChild(make('span', (a.type || a.Type) + ': ' + (a.value || a.Value), 'tag')));
     det.appendChild(div);
   }
   if (hasExtra) {
@@ -186,7 +186,7 @@ function render(events) {
     const tr = document.createElement('tr');
     tr.appendChild(make('td', ev.time ? new Date(ev.time * 1000).toLocaleString() : '', 'time'));
     tr.appendChild(make('td', ev.service || '', 'svc svc-' + (ev.service || '')));
-    tr.appendChild(make('td', (ev.remote_ip || '') + (ev.remote_port ? ':' + ev.remote_port : ''), 'mono'));
+    tr.appendChild(make('td', ev.remote_ip || '', 'mono'));
     tr.appendChild(make('td', ev.protocol || '', 'mono'));
     tr.appendChild(make('td', ev.method || '', 'mono'));
     tr.appendChild(make('td', ev.path || '', 'path'));

@@ -23,12 +23,12 @@ type requestLogger struct {
 	protocol string
 }
 
-func splitAddr(addr string) (string, string) {
-	host, port, err := net.SplitHostPort(addr)
+func splitAddr(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return addr, ""
+		return addr
 	}
-	return host, port
+	return host
 }
 
 func captureHeaders(h http.Header) map[string]string {
@@ -57,23 +57,22 @@ func readBody(r *http.Request) string {
 }
 
 func (l *requestLogger) logRequest(r *http.Request, body string, status int, response string) {
-	ip, port := splitAddr(r.RemoteAddr)
+	ip := splitAddr(r.RemoteAddr)
 	if len(response) > maxLogResponse {
 		response = response[:maxLogResponse] + "...[truncated]"
 	}
 	ev := servicelog.Event{
-		Time:       time.Now().Unix(),
-		Service:    l.service,
-		RemoteIP:   ip,
-		RemotePort: port,
-		Protocol:   l.protocol,
-		Method:     r.Method,
-		Path:       r.URL.RequestURI(),
-		Status:     status,
-		Headers:    captureHeaders(r.Header),
-		Body:       body,
-		Response:   response,
-		Artifacts:  loot.Extract(body + " " + r.URL.RequestURI()),
+		Time:      time.Now().Unix(),
+		Service:   l.service,
+		RemoteIP:  ip,
+		Protocol:  l.protocol,
+		Method:    r.Method,
+		Path:      r.URL.RequestURI(),
+		Status:    status,
+		Headers:   captureHeaders(r.Header),
+		Body:      body,
+		Response:  response,
+		Artifacts: loot.Extract(body + " " + r.URL.RequestURI()),
 	}
 	if err := l.log.Write(ev); err != nil {
 		// Best-effort: never crash a honeypot listener because logging failed.

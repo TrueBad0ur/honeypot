@@ -8,3 +8,4 @@ app/keys/*
 app/logs/*
 !app/logs/.gitkeep
 app/db-backups/*
+.env
