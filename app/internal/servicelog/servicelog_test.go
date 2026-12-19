@@ -81,6 +81,44 @@ func TestQueryReverseLargeFile(t *testing.T) {
 	}
 }
 
+func TestStatsScannerLeavesPartialLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	line1 := "{\"time\":100,\"service\":\"ssh\",\"remote_ip\":\"1.1.1.1\",\"method\":\"command\",\"status\":200}\n"
+	line2 := "{\"time\":101,\"service\":\"ssh\",\"remote_ip\":\"1.1.1.1\",\"method\":\"command\",\"status\":200}\n"
+	if err := os.WriteFile(path, []byte(line1+line2[:20]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var seen []statsLightEvent
+	off, err := scanFileStatsLightFrom(path, 0, func(ev statsLightEvent) bool {
+		seen = append(seen, ev)
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off != int64(len(line1)) || len(seen) != 1 {
+		t.Fatalf("partial scan offset=%d seen=%d", off, len(seen))
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(line2[20:]); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	off, err = scanFileStatsLightFrom(path, off, func(ev statsLightEvent) bool {
+		seen = append(seen, ev)
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off != int64(len(line1)+len(line2)) || len(seen) != 2 || seen[1].Time != 101 {
+		t.Fatalf("completed scan offset=%d seen=%+v", off, seen)
+	}
+}
+
 func TestStatsIncrementalCache(t *testing.T) {
 	dir := t.TempDir()
 	l, err := Open(dir)

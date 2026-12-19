@@ -651,25 +651,29 @@ func scanFileStatsLightFrom(path string, offset int64, fn func(statsLightEvent) 
 		}
 	}
 	rd := bufio.NewReaderSize(io.LimitReader(fh, fi.Size()-offset), 128<<10)
+	sc := bufio.NewScanner(rd)
+	sc.Buffer(make([]byte, 128<<10), 4<<20)
+	sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		return 0, nil, nil
+	})
 	consumed := offset
-	for {
-		line, err := rd.ReadBytes('\n')
-		if len(line) > 0 && line[len(line)-1] == '\n' {
-			consumed += int64(len(line))
-			line = bytes.TrimRight(line[:len(line)-1], "\r")
-			if len(line) > 0 {
-				var ev statsLightEvent
-				if json.Unmarshal(line, &ev) == nil && !fn(ev) {
-					return consumed, nil
-				}
-			}
+	for sc.Scan() {
+		token := sc.Bytes()
+		consumed += int64(len(token) + 1)
+		line := bytes.TrimRight(token, "\r")
+		if len(line) == 0 {
+			continue
 		}
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return consumed, err
+		var ev statsLightEvent
+		if json.Unmarshal(line, &ev) == nil && !fn(ev) {
+			return consumed, nil
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return consumed, err
 	}
 	return consumed, nil
 }
