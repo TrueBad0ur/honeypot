@@ -19,6 +19,55 @@ import (
 
 const maxUploadCapture = 256 << 10
 
+const (
+	fakeUploadedBinary    = "\x7fELF\x02\x01\x01\x00SIMULATED-UPLOADED-PAYLOAD\n"
+	maxSharedUploadsPerIP = 128
+	maxSharedUploadBytes  = 64 << 10
+	maxSharedUploadIPs    = 256
+)
+
+func (s *Server) rememberUpload(ip, path, content string) {
+	if ip == "" || path == "" {
+		return
+	}
+	if len(content) > maxSharedUploadBytes {
+		content = content[:maxSharedUploadBytes]
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sharedUploads == nil {
+		s.sharedUploads = map[string]map[string]string{}
+	}
+	if s.sharedOrder == nil {
+		s.sharedOrder = map[string][]string{}
+	}
+	files := s.sharedUploads[ip]
+	if files == nil {
+		files = map[string]string{}
+		s.sharedUploads[ip] = files
+	}
+	order := s.sharedOrder[ip]
+	if _, exists := files[path]; !exists {
+		order = append(order, path)
+	}
+	files[path] = content
+	for len(files) > maxSharedUploadsPerIP && len(order) > 0 {
+		old := order[0]
+		order = order[1:]
+		delete(files, old)
+	}
+	s.sharedOrder[ip] = order
+	if len(s.sharedUploads) > maxSharedUploadIPs {
+		for other := range s.sharedUploads {
+			if other != ip {
+				delete(s.sharedUploads, other)
+				delete(s.sharedOrder, other)
+				break
+			}
+		}
+	}
+}
+
 func (s *Server) logUploadData(sess ssh.Session, filename, source string, totalSize int64, shaHex string, full, preview []byte) {
 	if len(preview) > 2048 {
 		preview = preview[:2048]

@@ -15,14 +15,14 @@ type FileDownloader interface {
 // Session keeps per-connection shell state: current directory, env and an
 // in-memory virtual filesystem written by attacker commands.
 type Session struct {
-	Username   string
-	Hostname   string
-	Persona    Persona
-	RemoteIP   string
-	Downloader FileDownloader
-	Cwd        string
-	Home       string
-	Env        map[string]string
+	Username       string
+	Hostname       string
+	Persona        Persona
+	RemoteIP       string
+	Downloader     FileDownloader
+	Cwd            string
+	Home           string
+	Env            map[string]string
 	Files          map[string]string
 	Dirs           map[string]bool
 	LastExit       int
