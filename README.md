@@ -11,15 +11,15 @@ All services emulate plausible responses and record attacker requests. Nothing s
 | SSH | 22 | 2222 | Fake shell with stateful per-session virtual FS, personas, SCP/SFTP upload capture, HASSH/banner sniffing |
 | Telnet | 23 | 23 | Login prompt, credential capture, fake shell (reuses emulator) |
 | Ollama API | 11434 | 11434 | `/api/tags`, `/api/version`, `/api/ps`, `/api/generate`, `/api/chat`, `/api/pull`, `/api/create`, `/api/push`, `/api/show`, `/api/blobs/{digest}`, `/api/embed`, `/v1/models`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings` |
-| Docker Engine API | 2375 | 2375 | `/_ping`, `/version`, `/info`, `/system/df`, `/containers/*`, `/images/*`, `/build`, `/networks`, `/volumes`, `/secrets`, `/swarm`, `/auth` |
+| Docker Engine API | 2375 | 2375 | `/`, `/_ping`, `/version`, `/info`, `/system/df`, `/containers/*`, `/images/*`, `/build`, `/networks`, `/volumes`, `/secrets`, `/swarm`, `/auth` |
 | Jenkins | 8080 | 8080 | `/`, `/login`, `/j_spring_security_check`, `GET/POST /script`, `/scriptText`, `/crumbIssuer/api/json`, `/api/json`, `/computer/api/json`, `/queue/api/json`, `/pluginManager/api/json`, `/job/*`, `/user/*`; URL-encoded `script=` decoded before logging |
-| Kubernetes API | 6443 | 6443 | HTTPS self-signed: `/version`, `/api`, `/apis`, `/apis/{group}/{version}`, `/openapi/*`, `/api/v1/*`, serviceaccounts/token, RBAC/deployments, write verbs |
-| Kubelet HTTPS | 10250 | 10250 | HTTPS self-signed: `/pods`, `/runningpods/`, `/configz`, `/metrics*`, `/stats/*`, `/healthz`, `/exec/*`, legacy `/run/*`, `/containerLogs/*` |
-| Kubelet read-only | 10255 | 10255 | Plain HTTP kubelet emulation (`/pods`, `/spec/`, `/configz`, `/metrics`, `/run/*`) |
-| etcd | 2379 | 2379 | `/version`, `/health`, `/metrics`, `/v2/keys/*`, `/v3/kv/*`, `/v3/maintenance/status` |
-| ComfyUI | 8188 | 8188 | `/system_stats`, `/queue`, `/prompt`, `/history`, `/object_info`, `/models`, `/view`, `/upload/image` |
-| Jupyter | 8888 | 8888 | `/login`, `/api`, `/api/kernels*`, `/api/sessions`, `/api/contents*`, `/tree`, `/metrics` |
-| LiteLLM | 4000 | 4000 | `/health*`, `/models`, `/v1/models`, `/model/info`, `/key/info`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings`, `/v1/responses` |
+| Kubernetes API | 6443 | 6443 | HTTPS self-signed: `/`, `/version`, `/api`, `/apis`, `/apis/{group}/{version}`, `/openapi/*`, `/api/v1/*`, serviceaccounts/token, RBAC/deployments, write verbs |
+| Kubelet HTTPS | 10250 | 10250 | HTTPS self-signed: `/`, `/pods`, `/runningpods/`, `/configz`, `/metrics*`, `/stats/*`, `/healthz`, `/exec/*`, legacy `/run/*`, `/containerLogs/*` |
+| Kubelet read-only | 10255 | 10255 | Plain HTTP kubelet emulation (`/`, `/pods`, `/spec/`, `/configz`, `/metrics`, `/run/*`) |
+| etcd | 2379 | 2379 | `/`, `/version`, `/health`, `/metrics`, `/v2/members`, `/v2/machines`, `/v2/stats/*`, `/v2/keys/*`, `/v3/kv/*`, `/v3/cluster/member/list`, `/v3/maintenance/status` |
+| ComfyUI | 8188 | 8188 | `/system_stats`, `/queue`, `/prompt`, `/history`, `/history/{prompt_id}`, `/jobs*`, `/object_info`, `/models`, `/view`, `/upload/image` |
+| Jupyter | 8888 | 8888 | `/login`, `/api`, `/api/kernels*`, `/api/sessions`, `/api/contents*`, `/tree`, `/metrics`, `/mcp`, `/sse`, `/messages`, `/app-ads.txt` |
+| LiteLLM | 4000 | 4000 | `/health*`, `/models`, `/v1/models`, `/model/info`, `/key/info`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings`, `/v1/responses`, `/mcp`, `/sse`, `/messages` |
 | Memcached | 11211 | 11211 | Text protocol: `stats`, `version`, `get/gets`, `set/add/replace/append/prepend/cas`, `delete`, `flush_all` |
 | Log viewer | 5 | 8443 | HTTPS self-signed, HTTP Basic Auth (`VIEWER_USER` / `VIEWER_PASSWORD`) |
 

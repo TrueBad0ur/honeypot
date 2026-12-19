@@ -1,0 +1,98 @@
+package services
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestBotProbeRoutes(t *testing.T) {
+	log, _ := testLog(t)
+	etcd := EtcdHandler(log)
+	for _, tc := range []struct {
+		method, path, want string
+	}{
+		{"GET", "/", `"etcdserver":"3.5.15"`},
+		{"GET", "/v2/members", `"members"`},
+		{"GET", "/v2/stats/self", `"state":"StateLeader"`},
+		{"GET", "/v2/stats/store", `"getsSuccess"`},
+		{"GET", "/v2/machines", `127.0.0.1:2379`},
+		{"POST", "/v3/cluster/member/list", `"etcd-0"`},
+	} {
+		rec := request(t, etcd, tc.method, tc.path, "")
+		if rec.Code != 200 {
+			t.Fatalf("etcd %s %s = %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("etcd %s %s missing %q: %s", tc.method, tc.path, tc.want, rec.Body.String())
+		}
+	}
+
+	jup := JupyterHandler(log)
+	for _, target := range []string{"/app-ads.txt", "/version", "/mcp", "/mcp/", "/api/mcp"} {
+		rec := request(t, jup, "GET", target, "")
+		if rec.Code != 200 {
+			t.Fatalf("jupyter GET %s = %d %s", target, rec.Code, rec.Body.String())
+		}
+	}
+	rec := request(t, jup, "GET", "/sse", "")
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/event-stream") || !strings.Contains(rec.Body.String(), "event: endpoint") {
+		t.Fatalf("jupyter SSE = %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	rec = request(t, jup, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"jupyter-server"`) {
+		t.Fatalf("jupyter MCP initialize = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, jup, "POST", "/api/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"jupyter_list_files"}}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Simulated Jupyter MCP tool jupyter_list_files") {
+		t.Fatalf("jupyter MCP call = %d %s", rec.Code, rec.Body.String())
+	}
+
+	comfy := ComfyUIHandler(log)
+	rec = request(t, comfy, "GET", "/history/prompt-123", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"prompt-123"`) ||
+		!strings.Contains(rec.Body.String(), "ComfyUI_00001_.png") ||
+		!strings.Contains(rec.Body.String(), `"completed":true`) {
+		t.Fatalf("comfy history id = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, comfy, "GET", "/api/history/prompt-123", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"prompt-123"`) {
+		t.Fatalf("comfy api history id = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, comfy, "GET", "/api/jobs?limit=100", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"jobs"`) {
+		t.Fatalf("comfy jobs = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, comfy, "POST", "/api/jobs/prompt-123/cancel", "{}")
+	if rec.Code != 200 {
+		t.Fatalf("comfy cancel job = %d %s", rec.Code, rec.Body.String())
+	}
+
+	docker := DockerHandler(log)
+	rec = request(t, docker, "GET", "/", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Docker Engine API") {
+		t.Fatalf("docker root = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, docker, "POST", "/v1.26/containers/abc123/attach?stderr=1&stdout=1&stream=1", "")
+	if rec.Code != 101 {
+		t.Fatalf("docker attach = %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = request(t, KubernetesAPIHandler(log), "GET", "/", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"/api"`) {
+		t.Fatalf("kube root = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, KubeletHandler(log), "GET", "/", "")
+	if rec.Code != 200 {
+		t.Fatalf("kubelet root = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, OllamaHandler(log), "GET", "/favicon.ico", "")
+	if rec.Code != 204 {
+		t.Fatalf("ollama favicon = %d", rec.Code)
+	}
+
+	pref := withHTTPPreface(log, "jupyter", "http", jup)
+	rec = request(t, pref, "PRI", "*", "")
+	if rec.Code != 200 {
+		t.Fatalf("PRI * = %d %s", rec.Code, rec.Body.String())
+	}
+}

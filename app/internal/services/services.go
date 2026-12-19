@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,9 +87,18 @@ func New(cfg config.Config, log *servicelog.Log) (*Manager, error) {
 			hasCert = true
 		}
 		addr := net.JoinHostPort(cfg.Host.String(), strconv.Itoa(int(sp.port)))
+		svcName := sp.name
+		if strings.HasPrefix(svcName, "kubernetes-") {
+			svcName = "kubernetes"
+		}
+		protocol := "http"
+		if sp.tls {
+			protocol = "https"
+		}
+		handler := withConnTracking(withHTTPPreface(log, svcName, protocol, sp.handler))
 		srv := &http.Server{
 			Addr:              addr,
-			Handler:           withConnTracking(sp.handler),
+			Handler:           handler,
 			ConnContext:       ConnContext,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       15 * time.Second,

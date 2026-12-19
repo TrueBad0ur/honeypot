@@ -73,6 +73,24 @@ func ConnContext(ctx context.Context, c net.Conn) context.Context {
 	return context.WithValue(ctx, connCtxKey{}, &connState{id: randomConnID(), start: time.Now()})
 }
 
+// withHTTPPreface answers HTTP/2 connection-preface probes (PRI *) with a
+// normal HTTP/1.1 response so scanners do not stop on a 404.
+func withHTTPPreface(log *servicelog.Log, service, protocol string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PRI" && r.URL.Path == "*" {
+			if log != nil {
+				l := &requestLogger{log: log, service: service, protocol: protocol}
+				respond(w, r, l, "", 200, "text/plain; charset=utf-8", "ok\n", nil)
+				return
+			}
+			w.WriteHeader(200)
+			_, _ = io.WriteString(w, "ok\n")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // withConnTracking records request sequence numbers and durations in context.
 func withConnTracking(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

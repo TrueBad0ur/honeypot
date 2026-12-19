@@ -44,8 +44,13 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 		isForm := strings.Contains(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || strings.HasPrefix(strings.TrimSpace(body), "script=")
 
 		switch {
-		case r.Method == http.MethodGet && (routePath == "/" || routePath == ""):
+		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (routePath == "/" || routePath == ""):
 			respond(w, r, l, body, 200, "text/html; charset=utf-8", jenkinsPage, headers)
+		case r.Method == http.MethodPost && routePath == "/":
+			respond(w, r, l, body, 200, "text/html; charset=utf-8", jenkinsPage, headers)
+		case r.Method == http.MethodOptions && (routePath == "/" || routePath == ""):
+			headers["Allow"] = "GET, HEAD, POST, OPTIONS"
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "", headers)
 		case r.Method == http.MethodGet && routePath == "/login":
 			respond(w, r, l, body, 200, "text/html; charset=utf-8", jenkinsLoginPage, headers)
 		case r.Method == http.MethodPost && routePath == "/j_spring_security_check":

@@ -145,9 +145,30 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			}
 		}
 
+		if r.Method == http.MethodGet && (p == "/sse" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")) && (p == "/sse" || p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			respondExtra(w, r, l, body, 200, "text/event-stream", mcpSSE, nil, extra)
+			return
+		}
+		if r.Method == http.MethodGet && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			resp := mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, "jupyter-server", "6.5.4", "Jupyter", jupyterMCPTools)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+			return
+		}
+		if r.Method == http.MethodPost && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/" || p == "/messages") {
+			resp := mcpJSONRPCResponse(body, "jupyter-server", "6.5.4", "Jupyter", jupyterMCPTools)
+			if resp == "" {
+				respondExtra(w, r, l, body, 202, jsonContentType(r), "", nil, extra)
+				return
+			}
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+			return
+		}
+
 		switch {
-		case r.Method == http.MethodGet && (p == "/" || p == ""):
+		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/" || p == ""):
 			respondExtra(w, r, l, body, 302, "text/html; charset=utf-8", jupyterLoginPage, map[string]string{"Location": "/login"}, extra)
+		case r.Method == http.MethodOptions && (p == "/" || p == "" || p == "/api" || p == "/api/"):
+			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", "", map[string]string{"Allow": "GET, HEAD, POST, OPTIONS", "Access-Control-Allow-Origin": "*"}, extra)
 		case r.Method == http.MethodGet && p == "/login":
 			respondExtra(w, r, l, body, 200, "text/html; charset=utf-8", jupyterLoginPage, nil, extra)
 		case r.Method == http.MethodPost && p == "/login":
@@ -197,6 +218,12 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, body, 204, "", "", nil, extra)
 		case r.Method == http.MethodGet && p == "/favicon.ico":
 			respondExtra(w, r, l, body, 204, "image/x-icon", "", nil, extra)
+		case r.Method == http.MethodGet && p == "/app-ads.txt":
+			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", "google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0\n", nil, extra)
+		case r.Method == http.MethodGet && p == "/version":
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"version":"6.5.4"}`, nil, extra)
+		case r.Method == http.MethodGet && p == "/openapi.json":
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"openapi":"3.0.0","info":{"title":"Jupyter Server","version":"6.5.4"},"paths":{}}`, nil, extra)
 		case r.Method == http.MethodGet && p == "/api/kernelspecs":
 			respondExtra(w, r, l, body, 200, jsonContentType(r), jupyterKernelSpecsJSON, nil, extra)
 		case r.Method == http.MethodGet && p == "/api/kernels":

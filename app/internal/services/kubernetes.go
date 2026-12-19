@@ -35,6 +35,8 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 			return fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":%q,"reason":%q,"code":%d}`, message, reason, code)
 		}
 		switch {
+		case r.Method == http.MethodGet && (p == "/" || p == ""):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"paths":["/api","/api/v1","/apis","/version","/healthz","/openapi/v2"]}`, nil)
 		case r.Method == http.MethodGet && p == "/version":
 			respond(w, r, l, body, 200, jsonContentType(r), kubeVersionJSON, nil)
 		case r.Method == http.MethodGet && (p == "/healthz" || p == "/livez" || p == "/readyz"):
@@ -131,6 +133,8 @@ func kubeletHandler(log *servicelog.Log, protocol string) http.Handler {
 		p := r.URL.Path
 		extra := map[string]string{}
 		switch {
+		case r.Method == http.MethodGet && (p == "/" || p == ""):
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "ok\n", nil)
 		case r.Method == http.MethodGet && (p == "/healthz" || p == "/healthz/" || strings.HasPrefix(p, "/healthz/")):
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "ok", nil)
 		case r.Method == http.MethodGet && p == "/metrics":

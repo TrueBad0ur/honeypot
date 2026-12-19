@@ -94,6 +94,12 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 		extra := map[string]string{}
 
 		switch {
+		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/" || p == ""):
+			respBody := `{"message":"Docker Engine API","version":"26.1.5","api_version":"1.45"}`
+			if r.Method == http.MethodHead {
+				respBody = ""
+			}
+			respond(w, r, l, body, 200, jsonContentType(r), respBody, headers)
 		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && p == "/_ping":
 			respBody := "OK"
 			if r.Method == http.MethodHead {

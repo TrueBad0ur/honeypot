@@ -138,6 +138,10 @@ func comfyUploadFilename(r *http.Request, body string) (string, string) {
 	return filename, subfolder
 }
 
+func comfyHistoryResponse(id string) string {
+	return fmt.Sprintf(`{%s:{"prompt":[],"outputs":{"9":{"images":[{"filename":"ComfyUI_00001_.png","subfolder":"","type":"output"}]}},"status":{"status_str":"success","completed":true,"messages":[]}}}`, jsonString(id))
+}
+
 func ComfyUIHandler(log *servicelog.Log) http.Handler {
 	l := &requestLogger{log: log, service: "comfyui", protocol: "http"}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,6 +166,21 @@ func ComfyUIHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, jsonContentType(r), comfyQueueJSON, nil)
 		case r.Method == http.MethodGet && p == "/history":
 			respond(w, r, l, body, 200, jsonContentType(r), `{}`, nil)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/history/") && len(p) > len("/history/"):
+			id := strings.Trim(strings.TrimPrefix(p, "/history/"), "/")
+			extra := map[string]string{"prompt_id": truncatePreview(id, 128)}
+			respondExtra(w, r, l, body, 200, jsonContentType(r), comfyHistoryResponse(id), nil, extra)
+		case r.Method == http.MethodGet && p == "/jobs":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"jobs":[],"total":0}`, nil)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/jobs/") && len(p) > len("/jobs/"):
+			id := strings.Trim(strings.TrimPrefix(p, "/jobs/"), "/")
+			extra := map[string]string{"job_id": truncatePreview(id, 128)}
+			resp := fmt.Sprintf(`{"id":%s,"status":"completed","progress":100}`, jsonString(id))
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/jobs/") && strings.HasSuffix(p, "/cancel"):
+			id := strings.TrimSuffix(strings.TrimPrefix(p, "/jobs/"), "/cancel")
+			extra := map[string]string{"job_id": truncatePreview(id, 128)}
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{}`, nil, extra)
 		case r.Method == http.MethodPost && p == "/history":
 			respond(w, r, l, body, 200, jsonContentType(r), `{}`, nil)
 		case r.Method == http.MethodPost && p == "/prompt":

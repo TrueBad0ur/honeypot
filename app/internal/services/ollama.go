@@ -50,6 +50,8 @@ func OllamaHandler(log *servicelog.Log) http.Handler {
 		switch {
 		case isGet && path == "/":
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "Ollama is running\n", nil)
+		case isGet && path == "/favicon.ico":
+			respond(w, r, l, body, 204, "image/x-icon", "", nil)
 		case isGet && path == "/api/version":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"version":"0.5.7"}`, nil)
 		case isGet && path == "/api/tags":

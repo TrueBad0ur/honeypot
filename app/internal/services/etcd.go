@@ -27,6 +27,16 @@ const etcdV2KubeadmJSON = `{"action":"get","node":{"key":"/kubeadm","dir":true,"
 
 const etcdV2ConfigJSON = `{"action":"get","node":{"key":"/config","value":"{\"api_key\":\"sk-simulated-config-key\"}","modifiedIndex":1236,"createdIndex":1236}}`
 
+const etcdV2MembersJSON = `{"members":[{"id":"10276657743932975437","name":"etcd-0","peerURLs":["http://127.0.0.1:2380"],"clientURLs":["http://127.0.0.1:2379"]}]}`
+
+const etcdV2StatsSelfJSON = `{"name":"etcd-0","id":"10276657743932975437","state":"StateLeader","startTime":"2024-01-10T12:00:00Z","leaderInfo":{"leader":"10276657743932975437","startTime":"2024-01-10T12:00:00Z","uptime":"1045h22m10s"},"recvAppendRequestCnt":12345,"sendAppendRequestCnt":12344,"recvPkgRate":0,"sendPkgRate":0}`
+
+const etcdV2StatsStoreJSON = `{"getsSuccess":12345,"getsFail":0,"setsSuccess":42,"setsFail":0,"deleteSuccess":0,"deleteFail":0,"updateSuccess":0,"updateFail":0,"createSuccess":7,"createFail":0,"compareAndSwapSuccess":0,"compareAndSwapFail":0,"compareAndDeleteSuccess":0,"compareAndDeleteFail":0,"expireCount":0,"watchers":0}`
+
+const etcdV2StatsLeaderJSON = `{"leader":"10276657743932975437","followers":{"10276657743932975437":{"counts":{"fail":0,"success":12344}}}}`
+
+const etcdV3MembersJSON = `{"header":` + etcdHeaderJSON + `,"members":[{"ID":"10276657743932975437","name":"etcd-0","peerURLs":["http://127.0.0.1:2380"],"clientURLs":["http://127.0.0.1:2379"],"isLearner":false}]}`
+
 const etcdMaintenanceStatusJSON = `{"header":` + etcdHeaderJSON + `,"version":"3.5.15","dbSize":"20480","leader":"10276657743932975437","raftIndex":"123456","raftTerm":"2","raftAppliedIndex":"123456","dbSizeInUse":"20480","isLearner":false,"members":[{"ID":"10276657743932975437","name":"etcd-0","peerURLs":["http://127.0.0.1:2380"],"clientURLs":["http://127.0.0.1:2379"]}]}`
 
 // serviceUUID returns a deterministic UUID-shaped identifier derived from seed.
@@ -116,8 +126,28 @@ func EtcdHandler(log *servicelog.Log) http.Handler {
 		}
 
 		switch {
+		case r.Method == http.MethodGet && (p == "/" || p == ""):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"etcdserver":"3.5.15","etcdcluster":"3.5.0","status":"ok"}`, headers)
 		case r.Method == http.MethodGet && p == "/version":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"etcdserver":"3.5.15","etcdcluster":"3.5.0"}`, headers)
+		case r.Method == http.MethodGet && (p == "/v2/members" || strings.HasPrefix(p, "/v2/members/")):
+			respond(w, r, l, body, 200, jsonContentType(r), etcdV2MembersJSON, headers)
+		case r.Method == http.MethodGet && (p == "/v2/stats/self" || p == "/v2/stats/self/"):
+			respond(w, r, l, body, 200, jsonContentType(r), etcdV2StatsSelfJSON, headers)
+		case r.Method == http.MethodGet && (p == "/v2/stats/store" || p == "/v2/stats/store/"):
+			respond(w, r, l, body, 200, jsonContentType(r), etcdV2StatsStoreJSON, headers)
+		case r.Method == http.MethodGet && (p == "/v2/stats/leader" || p == "/v2/stats/leader/"):
+			respond(w, r, l, body, 200, jsonContentType(r), etcdV2StatsLeaderJSON, headers)
+		case r.Method == http.MethodGet && (p == "/v2/machines" || p == "/v2/machines/"):
+			respond(w, r, l, body, 200, jsonContentType(r), `["http://127.0.0.1:2379"]`, headers)
+		case r.Method == http.MethodPost && p == "/v3/cluster/member/list":
+			respond(w, r, l, body, 200, jsonContentType(r), etcdV3MembersJSON, headers)
+		case r.Method == http.MethodGet && p == "/favicon.ico":
+			respond(w, r, l, body, 204, "image/x-icon", "", headers)
+		case r.Method == http.MethodGet && p == "/robots.txt":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow:\n", headers)
+		case r.Method == http.MethodGet && p == "/sitemap.xml":
+			respond(w, r, l, body, 200, "application/xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>`, headers)
 		case r.Method == http.MethodGet && p == "/health":
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "true", headers)
 		case r.Method == http.MethodGet && p == "/metrics":
