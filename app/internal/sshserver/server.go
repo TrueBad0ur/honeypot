@@ -24,7 +24,6 @@ import (
 	"ssh-honeypot/internal/loot"
 	"ssh-honeypot/internal/servicelog"
 	"ssh-honeypot/internal/shell"
-	"ssh-honeypot/internal/store"
 )
 
 const (
@@ -35,18 +34,25 @@ const (
 
 type Server struct {
 	cfg   config.Config
-	store *store.Store
 	log   *servicelog.Log
 	ssh   *ssh.Server
 	wg    sync.WaitGroup
+	mu    sync.Mutex
+	state map[string]*shell.Session
+	auth  map[string]string
 }
 
-func New(cfg config.Config, st *store.Store, svcLog *servicelog.Log) (*Server, error) {
+func New(cfg config.Config, svcLog *servicelog.Log) (*Server, error) {
 	signer, err := loadOrCreateHostKey(cfg.KeyPath)
 	if err != nil {
 		return nil, err
 	}
-	srv := &Server{cfg: cfg, store: st, log: svcLog}
+	srv := &Server{
+		cfg:   cfg,
+		log:   svcLog,
+		state: map[string]*shell.Session{},
+		auth:  map[string]string{},
+	}
 	srv.ssh = &ssh.Server{
 		Addr:                       net.JoinHostPort(cfg.Host.String(), strconv.Itoa(int(cfg.Port))),
 		Version:                    cfg.Fingerprint,
@@ -56,6 +62,38 @@ func New(cfg config.Config, st *store.Store, svcLog *servicelog.Log) (*Server, e
 		Handler:                    srv.handleSession,
 		IdleTimeout:                idleTimeout,
 		MaxTimeout:                 maxTimeout,
+		ConnCallback: func(ctx ssh.Context, conn net.Conn) net.Conn {
+			ip, _ := remoteHostPort(conn.RemoteAddr())
+			key := connKey(conn.RemoteAddr())
+			return newSniffConn(conn, svcLog, ip, func() { srv.dropConnection(key) })
+		},
+		SessionRequestCallback: func(sess ssh.Session, requestType string) bool {
+			srv.logSessionRequest(sess, requestType)
+			return true
+		},
+		PtyCallback: func(ctx ssh.Context, pty ssh.Pty) bool {
+			srv.logEvent(servicelog.Event{
+				Time:     time.Now().Unix(),
+				Service:  "ssh",
+				RemoteIP: remoteIP(ctx.RemoteAddr()),
+				Protocol: "ssh",
+				Method:   "pty",
+				Path:     pty.Term,
+				Status:   200,
+				Extra: map[string]string{
+					"session_id": ctx.SessionID(),
+					"username":   ctx.User(),
+					"term":       pty.Term,
+					"width":      strconv.Itoa(pty.Window.Width),
+					"height":     strconv.Itoa(pty.Window.Height),
+				},
+			})
+			return true
+		},
+		SubsystemHandlers: map[string]ssh.SubsystemHandler{
+			"sftp":    srv.handleSFTP,
+			"default": srv.handleSubsystemDefault,
+		},
 		ServerConfigCallback: func(_ ssh.Context) *gossh.ServerConfig {
 			return &gossh.ServerConfig{MaxAuthTries: maxAuthTries}
 		},
@@ -68,11 +106,109 @@ func (s *Server) Addr() string { return s.ssh.Addr }
 
 func (s *Server) ListenAndServe() error { return s.ssh.ListenAndServe() }
 
+// Serve serves SSH on an existing listener (used by tests).
+func (s *Server) Serve(l net.Listener) error { return s.ssh.Serve(l) }
+
 // Close stops the listener, closes active connections and waits for handlers to finish.
 func (s *Server) Close() error {
 	err := s.ssh.Close()
 	s.wg.Wait()
 	return err
+}
+
+func (s *Server) logEvent(ev servicelog.Event) {
+	if s.log == nil {
+		return
+	}
+	if err := s.log.Write(ev); err != nil {
+		log.Println("service log:", err)
+	}
+}
+
+func (s *Server) hostnameFor(p shell.Persona) string {
+	if s.cfg.Hostname != "" {
+		return s.cfg.Hostname
+	}
+	return p.Hostname
+}
+
+func connKey(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	return addr.String()
+}
+
+func (s *Server) setAuthMethod(ctx ssh.Context, method string) {
+	key := connKey(ctx.RemoteAddr())
+	s.mu.Lock()
+	s.auth[key] = method
+	s.mu.Unlock()
+}
+
+func (s *Server) authMethod(addr net.Addr) string {
+	key := connKey(addr)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.auth[key]
+}
+
+func (s *Server) getSessionState(sess ssh.Session) *shell.Session {
+	sid := sess.Context().SessionID()
+	persona := shell.PersonaForSession(sid)
+	hostname := s.hostnameFor(persona)
+	key := connKey(sess.RemoteAddr())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st, ok := s.state[key]; ok {
+		return st
+	}
+	st := shell.NewSession(sess.User(), hostname, persona)
+	s.state[key] = st
+	return st
+}
+
+func (s *Server) dropConnection(key string) {
+	s.mu.Lock()
+	delete(s.state, key)
+	delete(s.auth, key)
+	s.mu.Unlock()
+}
+
+func (s *Server) logSessionRequest(sess ssh.Session, reqType string) {
+	extra := map[string]string{
+		"session_id": sess.Context().SessionID(),
+		"username":   sess.User(),
+	}
+	if len(sess.Environ()) > 0 {
+		extra["env"] = strings.Join(sess.Environ(), "\n")
+	}
+	s.logEvent(servicelog.Event{
+		Time:     time.Now().Unix(),
+		Service:  "ssh",
+		RemoteIP: remoteIP(sess.RemoteAddr()),
+		Protocol: "ssh",
+		Method:   "request",
+		Path:     reqType,
+		Status:   200,
+		Extra:    extra,
+	})
+}
+
+func (s *Server) handleSubsystemDefault(sess ssh.Session) {
+	s.logEvent(servicelog.Event{
+		Time:     time.Now().Unix(),
+		Service:  "ssh",
+		RemoteIP: remoteIP(sess.RemoteAddr()),
+		Protocol: "ssh",
+		Method:   "subsystem",
+		Path:     sess.Subsystem(),
+		Status:   200,
+		Extra: map[string]string{
+			"session_id": sess.Context().SessionID(),
+			"username":   sess.User(),
+		},
+	})
 }
 
 func (s *Server) handleSession(sess ssh.Session) {
@@ -83,22 +219,79 @@ func (s *Server) handleSession(sess ssh.Session) {
 	ctx := sess.Context()
 	sid := ctx.SessionID()
 	persona := shell.PersonaForSession(sid)
-	ip, port := remoteHostPort(sess.RemoteAddr())
-	if err := s.store.EnsureSession(store.Session{
-		SessionID:      sid,
-		RemoteIP:       ip,
-		RemotePort:     port,
-		Username:       sess.User(),
-		ClientVersion:  ctx.ClientVersion(),
-		Persona:        persona.Name,
-		StartTimestamp: time.Now().Unix(),
-	}); err != nil {
-		log.Println("ensure session:", err)
+	hostname := s.hostnameFor(persona)
+	ip := remoteIP(sess.RemoteAddr())
+	start := time.Now()
+	state := s.getSessionState(sess)
+	commands := 0
+	bytesIn, bytesOut := 0, 0
+
+	extra := map[string]string{
+		"session_id":     sid,
+		"username":       sess.User(),
+		"persona":        persona.Name,
+		"hostname":       hostname,
+		"auth_method":    s.authMethod(sess.RemoteAddr()),
+		"client_version": ctx.ClientVersion(),
+	}
+	if persona.Container != "" {
+		extra["container"] = persona.Container
+	}
+	s.logEvent(servicelog.Event{
+		Time:     time.Now().Unix(),
+		Service:  "ssh",
+		RemoteIP: ip,
+		Protocol: "ssh",
+		Method:   "session",
+		Path:     "start",
+		Status:   200,
+		Extra:    extra,
+	})
+	if env := sess.Environ(); len(env) > 0 {
+		envExtra := map[string]string{
+			"session_id": sid,
+			"username":   sess.User(),
+		}
+		for _, kv := range env {
+			if i := strings.IndexByte(kv, '='); i > 0 {
+				envExtra["env."+kv[:i]] = kv[i+1:]
+			}
+		}
+		s.logEvent(servicelog.Event{
+			Time:     time.Now().Unix(),
+			Service:  "ssh",
+			RemoteIP: ip,
+			Protocol: "ssh",
+			Method:   "env",
+			Path:     "env",
+			Status:   200,
+			Body:     strings.Join(env, "\n"),
+			Extra:    envExtra,
+		})
 	}
 	defer func() {
-		if err := s.store.FinishSession(sid, time.Now().Unix()); err != nil {
-			log.Println("finish session:", err)
+		endExtra := map[string]string{
+			"session_id":     sid,
+			"username":       sess.User(),
+			"persona":        persona.Name,
+			"hostname":       hostname,
+			"auth_method":    s.authMethod(sess.RemoteAddr()),
+			"client_version": ctx.ClientVersion(),
+			"commands":       strconv.Itoa(commands),
+			"bytes_in":       strconv.Itoa(bytesIn),
+			"bytes_out":      strconv.Itoa(bytesOut),
 		}
+		s.logEvent(servicelog.Event{
+			Time:       time.Now().Unix(),
+			Service:    "ssh",
+			RemoteIP:   ip,
+			Protocol:   "ssh",
+			Method:     "session",
+			Path:       "end",
+			Status:     200,
+			DurationMs: time.Since(start).Milliseconds(),
+			Extra:      endExtra,
+		})
 	}()
 
 	if s.cfg.Mode == config.ModeWarn {
@@ -106,206 +299,147 @@ func (s *Server) handleSession(sess ssh.Session) {
 		_ = sess.Exit(0)
 		return
 	}
-	s.fakeTerminal(sess, persona)
+	s.fakeTerminal(sess, state, &commands, &bytesIn, &bytesOut)
 	_ = sess.Exit(0)
 }
 
-func (s *Server) ensureSession(ctx ssh.Context, authMethod string) (string, string) {
-	sid := ctx.SessionID()
-	ip, port := remoteHostPort(ctx.RemoteAddr())
-	if err := s.store.EnsureSession(store.Session{
-		SessionID:      sid,
-		RemoteIP:       ip,
-		RemotePort:     port,
-		Username:       ctx.User(),
-		AuthMethod:     authMethod,
-		ClientVersion:  ctx.ClientVersion(),
-		Persona:        shell.PersonaForSession(sid).Name,
-		StartTimestamp: time.Now().Unix(),
-	}); err != nil {
-		log.Println("ensure session:", err)
-	}
-	return sid, ip
-}
-
-func (s *Server) logAuthEvent(ctx ssh.Context, method, body, pubKey string) {
-	if s.log == nil {
-		return
-	}
+func (s *Server) logAuthEvent(ctx ssh.Context, method, body, pubKey, fingerprint string) {
 	ip, _ := remoteHostPort(ctx.RemoteAddr())
-	ev := servicelog.Event{
-		Time:     time.Now().Unix(),
-		Service:  "ssh",
-		RemoteIP: ip,
-		Protocol: "ssh",
-		Method:   method,
-		Path:     ctx.User(),
-		Status:   200,
-		Body:     body,
-		Extra: map[string]string{
-			"session_id":     ctx.SessionID(),
-			"client_version": ctx.ClientVersion(),
-			"auth_method":    method,
-		},
+	extra := map[string]string{
+		"session_id":     ctx.SessionID(),
+		"username":       ctx.User(),
+		"client_version": ctx.ClientVersion(),
+		"auth_method":    method,
 	}
 	if pubKey != "" {
-		ev.Headers = map[string]string{"public_key": pubKey}
+		extra["public_key"] = pubKey
 	}
-	ev.Artifacts = loot.Extract(body + " " + ctx.User())
-	if err := s.log.Write(ev); err != nil {
-		log.Println("service log:", err)
+	if fingerprint != "" {
+		extra["public_key_fingerprint"] = fingerprint
 	}
+	ev := servicelog.Event{
+		Time:      time.Now().Unix(),
+		Service:   "ssh",
+		RemoteIP:  ip,
+		Protocol:  "ssh",
+		Method:    method,
+		Path:      ctx.User(),
+		Status:    200,
+		Body:      body,
+		Extra:     extra,
+		Artifacts: loot.Extract(body + " " + ctx.User() + " " + pubKey),
+	}
+	s.logEvent(ev)
 }
 
 func (s *Server) passwordHandler(ctx ssh.Context, password string) bool {
-	sid, ip := s.ensureSession(ctx, "password")
-	err := s.store.LogLogin(store.Login{
-		SessionID:     sid,
-		Username:      ctx.User(),
-		Password:      password,
-		RemoteIP:      ip,
-		RemoteVersion: ctx.ClientVersion(),
-		AuthMethod:    "password",
-		Timestamp:     time.Now().Unix(),
-	})
-	if err != nil {
-		log.Println("log login:", err)
-	}
-	s.logAuthEvent(ctx, "password", password, "")
+	s.setAuthMethod(ctx, "password")
+	s.logAuthEvent(ctx, "password", password, "", "")
 	return true
 }
 
 func (s *Server) publicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
-	sid, ip := s.ensureSession(ctx, "publickey")
+	s.setAuthMethod(ctx, "publickey")
 	pub := strings.TrimSpace(string(gossh.MarshalAuthorizedKey(key)))
-	err := s.store.LogLogin(store.Login{
-		SessionID:            sid,
-		Username:             ctx.User(),
-		RemoteIP:             ip,
-		RemoteVersion:        ctx.ClientVersion(),
-		AuthMethod:           "publickey",
-		PublicKey:            pub,
-		PublicKeyFingerprint: gossh.FingerprintSHA256(key),
-		Timestamp:            time.Now().Unix(),
-	})
-	if err != nil {
-		log.Println("log login:", err)
-	}
-	s.logAuthEvent(ctx, "publickey", gossh.FingerprintSHA256(key), pub)
+	fp := gossh.FingerprintSHA256(key)
+	s.logAuthEvent(ctx, "publickey", fp, pub, fp)
 	return true
 }
 
 func (s *Server) keyboardInteractiveHandler(ctx ssh.Context, challenger gossh.KeyboardInteractiveChallenge) bool {
 	answers, _ := challenger(ctx.User(), "", []string{"Password: "}, []bool{false})
-	sid, ip := s.ensureSession(ctx, "keyboard-interactive")
-	err := s.store.LogLogin(store.Login{
-		SessionID:     sid,
-		Username:      ctx.User(),
-		Password:      strings.Join(answers, "\n"),
-		RemoteIP:      ip,
-		RemoteVersion: ctx.ClientVersion(),
-		AuthMethod:    "keyboard-interactive",
-		Timestamp:     time.Now().Unix(),
-	})
-	if err != nil {
-		log.Println("log login:", err)
-	}
-	s.logAuthEvent(ctx, "keyboard-interactive", strings.Join(answers, "\n"), "")
+	s.setAuthMethod(ctx, "keyboard-interactive")
+	s.logAuthEvent(ctx, "keyboard-interactive", strings.Join(answers, "\n"), "", "")
 	return true
 }
 
-func (s *Server) logCommand(sess ssh.Session, command, response string) {
+func (s *Server) logCommand(sess ssh.Session, session *shell.Session, command, response string, dur time.Duration) {
 	if !s.cfg.LogCommands {
 		return
 	}
 	sid := sess.Context().SessionID()
 	ts := time.Now().Unix()
-	err := s.store.LogCommand(store.Command{
-		SessionID: sid,
-		Username:  sess.User(),
-		RemoteIP:  remoteIP(sess.RemoteAddr()),
-		Command:   command,
-		Response:  response,
-		Timestamp: ts,
-	})
-	if err != nil {
-		log.Println("log command:", err)
+	ip := remoteIP(sess.RemoteAddr())
+	extra := map[string]string{
+		"username":       sess.User(),
+		"session_id":     sid,
+		"client_version": sess.Context().ClientVersion(),
 	}
-	if s.log != nil {
-		ip, _ := remoteHostPort(sess.RemoteAddr())
-		if err := s.log.Write(servicelog.Event{
-			Time:      ts,
-			Service:   "ssh",
-			RemoteIP:  ip,
-			Protocol:  "ssh",
-			Method:    "command",
-			Path:      command,
-			Status:    200,
-			Body:      command,
-			Response:  response,
-			Artifacts: loot.Extract(command),
-			Extra: map[string]string{
-				"username":   sess.User(),
-				"session_id": sid,
-			},
-		}); err != nil {
-			log.Println("service log:", err)
-		}
+	if session != nil {
+		extra["persona"] = session.Persona.Name
+		extra["hostname"] = session.Hostname
+		extra["cwd"] = session.Cwd
+	}
+	if err := s.log.Write(servicelog.Event{
+		Time:       ts,
+		Service:    "ssh",
+		RemoteIP:   ip,
+		Protocol:   "ssh",
+		Method:     "command",
+		Path:       command,
+		Status:     200,
+		DurationMs: dur.Milliseconds(),
+		Body:       command,
+		Response:   response,
+		Artifacts:  loot.Extract(command),
+		Extra:      extra,
+	}); err != nil {
+		log.Println("service log:", err)
 	}
 }
 
-func (s *Server) logArtifacts(sess ssh.Session, command string) {
-	extracted := loot.Extract(command)
-	if len(extracted) == 0 {
-		return
-	}
-	arts := make([]store.Artifact, len(extracted))
-	for i, a := range extracted {
-		arts[i] = store.Artifact{Type: a.Type, Value: a.Value, Context: a.Context}
-	}
-	err := s.store.LogArtifacts(
-		sess.Context().SessionID(),
-		remoteIP(sess.RemoteAddr()),
-		time.Now().Unix(),
-		arts,
-	)
-	if err != nil {
-		log.Println("log artifacts:", err)
-	}
-}
-
-func (s *Server) fakeTerminal(sess ssh.Session, persona shell.Persona) {
+func (s *Server) fakeTerminal(sess ssh.Session, state *shell.Session, commands, bytesIn, bytesOut *int) {
 	if raw := sess.RawCommand(); raw != "" {
-		output := shell.EmulateCommand(raw, sess.User(), s.cfg.Hostname, persona)
+		if strings.HasPrefix(raw, "scp ") || strings.HasPrefix(raw, "/usr/bin/scp ") {
+			s.logCommand(sess, state, raw, "", 0)
+			*commands++
+			s.handleSCP(sess, raw)
+			return
+		}
+		t0 := time.Now()
+		output := state.Emulate(raw)
+		dur := time.Since(t0)
 		if output != "" {
 			_, _ = sess.Write([]byte(output))
 		}
-		s.logCommand(sess, raw, output)
-		s.logArtifacts(sess, raw)
+		*bytesIn += len(raw)
+		*bytesOut += len(output)
+		*commands++
+		s.logCommand(sess, state, raw, output, dur)
 		return
 	}
 
 	user := sess.User()
-	term := term.NewTerminal(sess, fmt.Sprintf("%s@%s:~$ ", user, s.cfg.Hostname))
+	hostname := state.Hostname
+	prompt := func() string {
+		return fmt.Sprintf("%s@%s:%s$ ", user, hostname, state.PromptPath())
+	}
+	t := term.NewTerminal(sess, prompt())
 	for {
-		line, err := term.ReadLine()
+		line, err := t.ReadLine()
 		if err != nil {
 			return
 		}
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if fields[0] == "exit" {
-			s.logCommand(sess, line, "")
+		fields := strings.Fields(line)
+		if len(fields) > 0 && (fields[0] == "exit" || fields[0] == "logout") {
+			s.logCommand(sess, state, line, "", 0)
+			*commands++
 			return
 		}
-		output := shell.EmulateCommand(line, user, s.cfg.Hostname, persona)
+		t0 := time.Now()
+		output := state.Emulate(line)
+		dur := time.Since(t0)
 		if output != "" {
-			_, _ = term.Write([]byte(output))
+			_, _ = t.Write([]byte(output))
 		}
-		s.logCommand(sess, line, output)
-		s.logArtifacts(sess, line)
+		*bytesIn += len(line)
+		*bytesOut += len(output)
+		*commands++
+		s.logCommand(sess, state, line, output, dur)
+		t.SetPrompt(prompt())
 	}
 }
 

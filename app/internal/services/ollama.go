@@ -45,6 +45,7 @@ func OllamaHandler(log *servicelog.Log) http.Handler {
 		if model == "" {
 			model = "llama3:8b"
 		}
+		model = jsonSafe(model)
 
 		switch {
 		case isGet && path == "/":
@@ -78,6 +79,7 @@ func OllamaHandler(log *servicelog.Log) http.Handler {
 			if len(req.Messages) > 0 {
 				content = "Simulated reply to: " + truncatePreview(req.Messages[len(req.Messages)-1].Content, 160)
 			}
+			content = jsonSafe(content)
 			if req.Stream || wantsStream(r, body) {
 				nd := fmt.Sprintf("{\"model\":%q,\"created_at\":%q,\"message\":{\"role\":\"assistant\",\"content\":%q},\"done\":false}\n{\"model\":%q,\"created_at\":%q,\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n", model, now, content, model, now)
 				respond(w, r, l, body, 200, "application/x-ndjson", nd, nil)
@@ -110,14 +112,14 @@ func OllamaHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
 		case r.Method == http.MethodPost && path == "/api/pull":
 			name := model
-			nd := fmt.Sprintf("{\"status\":\"pulling manifest\"}\n{\"status\":\"pulling %s\",\"digest\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"total\":4683075014,\"completed\":4683075014}\n{\"status\":\"verifying sha256 digest\"}\n{\"status\":\"writing manifest\"}\n{\"status\":\"success\"}\n", name)
+			nd := fmt.Sprintf("{\"status\":\"pulling manifest\"}\n{\"status\":%s,\"digest\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"total\":4683075014,\"completed\":4683075014}\n{\"status\":\"verifying sha256 digest\"}\n{\"status\":\"writing manifest\"}\n{\"status\":\"success\"}\n", jsonString("pulling "+name))
 			respond(w, r, l, body, 200, "application/x-ndjson", nd, nil)
 		case r.Method == http.MethodPost && path == "/api/create":
 			extra := map[string]string{}
 			if req.Modelfile != "" {
 				extra["modelfile"] = truncatePreview(req.Modelfile, 4096)
 			}
-			nd := fmt.Sprintf("{\"status\":\"reading modelfile\"}\n{\"status\":\"creating new layer %s\"}\n{\"status\":\"writing manifest\"}\n{\"status\":\"success\"}\n", req.Name)
+			nd := fmt.Sprintf("{\"status\":\"reading modelfile\"}\n{\"status\":%s}\n{\"status\":\"writing manifest\"}\n{\"status\":\"success\"}\n", jsonString("creating new layer "+req.Name))
 			respondExtra(w, r, l, body, 200, "application/x-ndjson", nd, nil, extra)
 		case r.Method == http.MethodPost && path == "/api/push":
 			nd := fmt.Sprintf("{\"status\":\"pushing manifest\"}\n{\"status\":\"success\"}\n")
@@ -125,7 +127,7 @@ func OllamaHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodPost && (path == "/api/copy" || path == "/api/unload"):
 			respond(w, r, l, body, 200, jsonContentType(r), `{}`, nil)
 		case r.Method == http.MethodPost && path == "/api/show":
-			resp := fmt.Sprintf(`{"modelfile":"FROM %s\n","parameters":"stop \\\"<|endoftext|>\\\"","template":"{{ .Prompt }}","details":{"format":"gguf","family":"llama","parameter_size":"8.0B","quantization_level":"Q4_0"}}`, model)
+			resp := fmt.Sprintf(`{"modelfile":%s,"parameters":"stop \\\"<|endoftext|>\\\"","template":"{{ .Prompt }}","details":{"format":"gguf","family":"llama","parameter_size":"8.0B","quantization_level":"Q4_0"}}`, jsonString("FROM "+model+"\n"))
 			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
 		case (r.Method == http.MethodDelete || r.Method == http.MethodPost) && path == "/api/delete":
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "", nil)

@@ -1,9 +1,11 @@
 id_rsa
 id_rsa.pub
-app/db/*
-!app/db/.gitkeep
 app/keys/*
 !app/keys/.gitkeep
 app/logs/*
 !app/logs/.gitkeep
+app/geoip/*
+!app/geoip/.gitkeep
 .env
+app/server
+*.test

@@ -18,11 +18,13 @@ import (
 )
 
 type Manager struct {
-	servers []*http.Server
-	addrs   []string
-	certs   []*tls.Certificate
-	mu      sync.Mutex
-	started bool
+	servers    []*http.Server
+	tlsConfigs []*tls.Config
+	tcp        []*tcpService
+	addrs      []string
+	mu         sync.Mutex
+	conns      map[net.Conn]struct{}
+	started    bool
 }
 
 type spec struct {
@@ -32,6 +34,18 @@ type spec struct {
 	tls     bool
 }
 
+type tcpSpec struct {
+	name    string
+	port    uint
+	handler func(net.Conn)
+}
+
+type tcpService struct {
+	addr    string
+	ln      net.Listener
+	handler func(net.Conn)
+}
+
 func New(cfg config.Config, log *servicelog.Log) (*Manager, error) {
 	specs := []spec{
 		{name: "ollama", port: cfg.OllamaPort, handler: OllamaHandler(log)},
@@ -39,9 +53,18 @@ func New(cfg config.Config, log *servicelog.Log) (*Manager, error) {
 		{name: "jenkins", port: cfg.JenkinsPort, handler: JenkinsHandler(log)},
 		{name: "kubernetes-api", port: cfg.KubeAPIPort, handler: KubernetesAPIHandler(log), tls: true},
 		{name: "kubernetes-kubelet", port: cfg.KubeletPort, handler: KubeletHandler(log), tls: true},
+		{name: "kubernetes-kubelet-ro", port: cfg.KubeletROPort, handler: KubeletROHandler(log)},
+		{name: "etcd", port: cfg.EtcdPort, handler: EtcdHandler(log)},
+		{name: "comfyui", port: cfg.ComfyUIPort, handler: ComfyUIHandler(log)},
+		{name: "jupyter", port: cfg.JupyterPort, handler: JupyterHandler(log)},
+		{name: "litellm", port: cfg.LiteLLMPort, handler: LiteLLMHandler(log)},
+	}
+	tcpSpecs := []tcpSpec{
+		{name: "telnet", port: cfg.TelnetPort, handler: TelnetHandler(log)},
+		{name: "memcached", port: cfg.MemcachedPort, handler: MemcachedHandler(log)},
 	}
 
-	m := &Manager{}
+	m := &Manager{conns: map[net.Conn]struct{}{}}
 	var kubeCert tls.Certificate
 	haveKubeCert := false
 	for _, sp := range specs {
@@ -63,10 +86,10 @@ func New(cfg config.Config, log *servicelog.Log) (*Manager, error) {
 			hasCert = true
 		}
 		addr := net.JoinHostPort(cfg.Host.String(), strconv.Itoa(int(sp.port)))
-		echo := sp.name
 		srv := &http.Server{
 			Addr:              addr,
-			Handler:           sp.handler,
+			Handler:           withConnTracking(sp.handler),
+			ConnContext:       ConnContext,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       15 * time.Second,
 			WriteTimeout:      15 * time.Second,
@@ -74,13 +97,47 @@ func New(cfg config.Config, log *servicelog.Log) (*Manager, error) {
 			MaxHeaderBytes:    1 << 20,
 		}
 		m.servers = append(m.servers, srv)
-		m.addrs = append(m.addrs, addr+" ("+echo+")")
+		m.addrs = append(m.addrs, addr+" ("+sp.name+")")
 		if hasCert {
-			m.certs = append(m.certs, &cert)
+			tlsCfg := &tls.Config{
+				Certificates: []tls.Certificate{cert},
+				MinVersion:   tls.VersionTLS12,
+			}
+			if log != nil {
+				svcName := "kubernetes"
+				tlsCfg.GetConfigForClient = func(chi *tls.ClientHelloInfo) (*tls.Config, error) {
+					extra := tlsHelloExtra(chi)
+					ip := ""
+					if chi.Conn != nil && chi.Conn.RemoteAddr() != nil {
+						ip = splitAddr(chi.Conn.RemoteAddr().String())
+					}
+					ev := servicelog.Event{
+						Time:     time.Now().Unix(),
+						Service:  svcName,
+						RemoteIP: ip,
+						Protocol: "https",
+						Method:   "TLS",
+						Path:     "handshake",
+						Extra:    extra,
+					}
+					_ = log.Write(ev)
+					return nil, nil
+				}
+			}
+			m.tlsConfigs = append(m.tlsConfigs, tlsCfg)
 		} else {
-			m.certs = append(m.certs, nil)
+			m.tlsConfigs = append(m.tlsConfigs, nil)
 		}
 	}
+	for _, sp := range tcpSpecs {
+		if sp.port == 0 {
+			continue
+		}
+		addr := net.JoinHostPort(cfg.Host.String(), strconv.Itoa(int(sp.port)))
+		m.tcp = append(m.tcp, &tcpService{addr: addr, handler: sp.handler})
+		m.addrs = append(m.addrs, addr+" ("+sp.name+")")
+	}
+
 	return m, nil
 }
 
@@ -93,17 +150,13 @@ func (m *Manager) Start() error {
 	for i, srv := range m.servers {
 		ln, err := net.Listen("tcp", srv.Addr)
 		if err != nil {
-			// Close listeners already started.
 			for j := 0; j < i; j++ {
 				_ = m.servers[j].Shutdown(context.Background())
 			}
 			return fmt.Errorf("listen %s: %w", srv.Addr, err)
 		}
-		if cert := m.certs[i]; cert != nil {
-			ln = tls.NewListener(ln, &tls.Config{
-				Certificates: []tls.Certificate{*cert},
-				MinVersion:   tls.VersionTLS12,
-			})
+		if tlsCfg := m.tlsConfigs[i]; tlsCfg != nil {
+			ln = tls.NewListener(ln, tlsCfg)
 		}
 		log.Printf("Started service %s", m.addrs[i])
 		go func(s *http.Server, l net.Listener) {
@@ -112,8 +165,49 @@ func (m *Manager) Start() error {
 			}
 		}(srv, ln)
 	}
+	for _, ts := range m.tcp {
+		ln, err := net.Listen("tcp", ts.addr)
+		if err != nil {
+			for _, prev := range m.tcp {
+				if prev.ln != nil {
+					_ = prev.ln.Close()
+				}
+			}
+			for _, srv := range m.servers {
+				_ = srv.Shutdown(context.Background())
+			}
+			return fmt.Errorf("listen %s: %w", ts.addr, err)
+		}
+		ts.ln = ln
+		log.Printf("Started service %s", ts.addr)
+		go m.acceptLoop(ts)
+	}
 	m.started = true
 	return nil
+}
+
+func (m *Manager) acceptLoop(ts *tcpService) {
+	for {
+		conn, err := ts.ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			continue
+		}
+		m.mu.Lock()
+		m.conns[conn] = struct{}{}
+		m.mu.Unlock()
+		go func(c net.Conn) {
+			defer func() {
+				m.mu.Lock()
+				delete(m.conns, c)
+				m.mu.Unlock()
+				_ = c.Close()
+			}()
+			ts.handler(c)
+		}(conn)
+	}
 }
 
 func (m *Manager) Shutdown(ctx context.Context) error {
@@ -123,5 +217,15 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 			first = err
 		}
 	}
+	m.mu.Lock()
+	for _, ts := range m.tcp {
+		if ts.ln != nil {
+			_ = ts.ln.Close()
+		}
+	}
+	for conn := range m.conns {
+		_ = conn.Close()
+	}
+	m.mu.Unlock()
 	return first
 }

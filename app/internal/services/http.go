@@ -1,10 +1,19 @@
 package services
 
 import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"ssh-honeypot/internal/loot"
@@ -12,15 +21,69 @@ import (
 )
 
 const (
-	maxRequestBody = 64 << 10
-	maxLogResponse = 8 << 10
-	maxLogHeaders  = 8
+	maxRequestBody  = 64 << 10
+	maxLogResponse  = 8 << 10
+	maxHeaderValue  = 2 << 10
+	maxHeadersTotal = 16 << 10
 )
 
 type requestLogger struct {
 	log      *servicelog.Log
 	service  string
 	protocol string
+}
+
+type connCtxKey struct{}
+type reqMetaKey struct{}
+
+type connState struct {
+	id    string
+	seq   atomic.Int64
+	start time.Time
+}
+
+type reqMeta struct {
+	connID string
+	seq    int
+	start  time.Time
+}
+
+func randomConnID() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return strconvFormatInt(time.Now().UnixNano())
+}
+
+func strconvFormatInt(n int64) string {
+	const digits = "0123456789abcdef"
+	var buf [16]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = digits[n&15]
+		n >>= 4
+	}
+	return string(buf[i:])
+}
+
+// ConnContext assigns an opaque connection id used to correlate keep-alive requests.
+func ConnContext(ctx context.Context, c net.Conn) context.Context {
+	return context.WithValue(ctx, connCtxKey{}, &connState{id: randomConnID(), start: time.Now()})
+}
+
+// withConnTracking records request sequence numbers and durations in context.
+func withConnTracking(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		meta := reqMeta{start: time.Now()}
+		if st, ok := r.Context().Value(connCtxKey{}).(*connState); ok {
+			meta.connID = st.id
+			meta.seq = int(st.seq.Add(1))
+		}
+		ctx := context.WithValue(r.Context(), reqMetaKey{}, meta)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func splitAddr(addr string) string {
@@ -31,12 +94,24 @@ func splitAddr(addr string) string {
 	return host
 }
 
-func captureHeaders(h http.Header) map[string]string {
-	out := make(map[string]string, maxLogHeaders)
-	for _, k := range []string{"User-Agent", "Authorization", "Content-Type", "Host", "X-Forwarded-For", "X-Api-Key", "Cookie", "Accept"} {
-		if v := h.Get(k); v != "" {
-			out[k] = v
+func captureHeaders(h http.Header, host string) map[string]string {
+	out := make(map[string]string, len(h)+1)
+	total := 0
+	if host != "" {
+		out["Host"] = host
+		total += len(host)
+	}
+	for k, vals := range h {
+		joined := strings.Join(vals, ", ")
+		if len(joined) > maxHeaderValue {
+			joined = joined[:maxHeaderValue] + "...[truncated]"
 		}
+		if total+len(k)+len(joined) > maxHeadersTotal {
+			out["X-Headers-Truncated"] = "true"
+			break
+		}
+		total += len(k) + len(joined)
+		out[k] = joined
 	}
 	if len(out) == 0 {
 		return nil
@@ -56,24 +131,86 @@ func readBody(r *http.Request) string {
 	return string(b)
 }
 
+func tlsRequestExtra(r *http.Request) map[string]string {
+	if r.TLS == nil {
+		return nil
+	}
+	extra := map[string]string{
+		"tls_version": tlsVersionName(r.TLS.Version),
+		"tls_cipher":  tls.CipherSuiteName(r.TLS.CipherSuite),
+	}
+	if r.TLS.ServerName != "" {
+		extra["tls_sni"] = r.TLS.ServerName
+	}
+	if r.TLS.NegotiatedProtocol != "" {
+		extra["tls_alpn"] = r.TLS.NegotiatedProtocol
+	}
+	if len(r.TLS.PeerCertificates) > 0 {
+		extra["tls_client_cert"] = certFingerprint(r.TLS.PeerCertificates[0].Raw)
+	}
+	return extra
+}
+
+func tlsVersionName(v uint16) string {
+	switch v {
+	case tls.VersionTLS10:
+		return "TLS1.0"
+	case tls.VersionTLS11:
+		return "TLS1.1"
+	case tls.VersionTLS12:
+		return "TLS1.2"
+	case tls.VersionTLS13:
+		return "TLS1.3"
+	}
+	return "0x" + strconvFormatInt(int64(v))
+}
+
 func (l *requestLogger) logRequest(r *http.Request, body string, status int, response string, extra map[string]string) {
 	ip := splitAddr(r.RemoteAddr)
+	respLen := len(response)
 	if len(response) > maxLogResponse {
 		response = response[:maxLogResponse] + "...[truncated]"
 	}
+	headers := captureHeaders(r.Header, r.Host)
+	merged := map[string]string{}
+	for k, v := range extra {
+		merged[k] = v
+	}
+	applyServiceExtras(l.service, l.protocol, r.Method, r.URL.Path, body, merged)
+	for k, v := range tlsRequestExtra(r) {
+		if _, exists := merged[k]; !exists {
+			merged[k] = v
+		}
+	}
+	if len(merged) == 0 {
+		merged = nil
+	}
+	meta, _ := r.Context().Value(reqMetaKey{}).(reqMeta)
+	if meta.start.IsZero() {
+		meta.start = time.Now()
+	}
+	reqBytes := len(body) + len(r.Method) + len(r.URL.RequestURI())
+	for k, v := range headers {
+		reqBytes += len(k) + len(v) + 4
+	}
 	ev := servicelog.Event{
-		Time:      time.Now().Unix(),
-		Service:   l.service,
-		RemoteIP:  ip,
-		Protocol:  l.protocol,
-		Method:    r.Method,
-		Path:      r.URL.RequestURI(),
-		Status:    status,
-		Headers:   captureHeaders(r.Header),
-		Body:      body,
-		Response:  response,
-		Artifacts: loot.Extract(body + " " + r.URL.RequestURI()),
-		Extra:     extra,
+		Time:       time.Now().Unix(),
+		Service:    l.service,
+		RemoteIP:   ip,
+		Protocol:   l.protocol,
+		Method:     r.Method,
+		Path:       r.URL.RequestURI(),
+		Status:     status,
+		ConnID:     meta.connID,
+		Seq:        meta.seq,
+		DurationMs: time.Since(meta.start).Milliseconds(),
+		ReqBytes:   reqBytes,
+		RespBytes:  respLen,
+		Headers:    headers,
+		Body:       body,
+		Response:   response,
+		Artifacts:  loot.Extract(body + " " + r.URL.RequestURI()),
+		Extra:      merged,
 	}
 	if err := l.log.Write(ev); err != nil {
 		// Best-effort: never crash a honeypot listener because logging failed.
@@ -101,6 +238,157 @@ func respondExtra(w http.ResponseWriter, r *http.Request, l *requestLogger, reqB
 
 func jsonContentType(r *http.Request) string {
 	return "application/json"
+}
+
+func jsonString(s string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// jsonSafe removes characters that Go %q would escape with non-JSON sequences
+// (\a, \v, \xNN) so generated responses stay valid JSON.
+func jsonSafe(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			b.WriteByte(' ')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func applyServiceExtras(service, protocol, method, reqPath, body string, extra map[string]string) {
+	if extra == nil {
+		return
+	}
+	mergeJSONExtras(extra, body)
+	switch service {
+	case "jenkins":
+		if strings.HasPrefix(reqPath, "/script") && body != "" {
+			sum := sha256.Sum256([]byte(body))
+			extra["script_len"] = fmt.Sprint(len(body))
+			extra["script_sha256"] = hex.EncodeToString(sum[:])
+		}
+	case "kubernetes":
+		segs := strings.Split(strings.Trim(reqPath, "/"), "/")
+		if len(segs) >= 2 && segs[0] == "api" {
+			if len(segs) >= 3 && segs[1] == "v1" {
+				rest := segs[2:]
+				if len(rest) >= 2 && rest[0] == "namespaces" {
+					extra["namespace"] = rest[1]
+					rest = rest[2:]
+				}
+				if len(rest) >= 1 {
+					extra["resource"] = rest[0]
+				}
+				if len(rest) >= 2 {
+					extra["name"] = rest[1]
+				}
+			}
+		} else if len(segs) >= 3 && segs[0] == "apis" {
+			extra["api_group"] = segs[1]
+			extra["api_version"] = segs[2]
+			rest := segs[3:]
+			if len(rest) >= 2 && rest[0] == "namespaces" {
+				extra["namespace"] = rest[1]
+				rest = rest[2:]
+			}
+			if len(rest) >= 1 {
+				extra["resource"] = rest[0]
+			}
+			if len(rest) >= 2 {
+				extra["name"] = rest[1]
+			}
+		}
+		for _, prefix := range []string{"run", "exec", "attach", "portForward", "containerLogs", "logs"} {
+			if len(segs) >= 2 && segs[0] == prefix {
+				if len(segs) >= 2 {
+					extra["namespace"] = segs[1]
+				}
+				if len(segs) >= 3 {
+					extra["pod"] = segs[2]
+				}
+				if len(segs) >= 4 {
+					extra["container"] = segs[3]
+				}
+				break
+			}
+		}
+	}
+	_ = protocol
+	_ = method
+}
+
+func mergeJSONExtras(extra map[string]string, body string) {
+	trimmed := strings.TrimSpace(body)
+	if !strings.HasPrefix(trimmed, "{") {
+		return
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &m); err != nil {
+		return
+	}
+	setStr := func(key, val string, max int) {
+		if val == "" {
+			return
+		}
+		if _, exists := extra[key]; exists {
+			return
+		}
+		extra[key] = truncatePreview(val, max)
+	}
+	for _, key := range []string{"model", "name", "prompt", "image", "from", "destination", "keep_alive", "prompt_id"} {
+		if v, ok := m[key].(string); ok {
+			setStr(key, v, 500)
+		}
+	}
+	if v, ok := m["modelfile"].(string); ok {
+		setStr("modelfile", v, 4096)
+	}
+	if v, ok := m["stream"].(bool); ok {
+		extra["stream"] = fmt.Sprint(v)
+	}
+	if v, ok := m["input"]; ok && v != nil && extra["input"] == "" {
+		if b, err := json.Marshal(v); err == nil {
+			extra["input"] = truncatePreview(string(b), 500)
+		}
+	}
+	if msgs, ok := m["messages"].([]any); ok {
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msg, ok := msgs[i].(map[string]any); ok {
+				if c, ok := msg["content"].(string); ok && c != "" {
+					if role, _ := msg["role"].(string); role == "user" || extra["prompt"] == "" {
+						setStr("prompt", c, 500)
+						break
+					}
+				}
+			}
+		}
+	}
+	if tools, ok := m["tools"].([]any); ok {
+		var names []string
+		for _, t := range tools {
+			tm, ok := t.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn, _ := tm["function"].(map[string]any)
+			if fn != nil {
+				if n, ok := fn["name"].(string); ok && n != "" {
+					names = append(names, n)
+				}
+			}
+		}
+		if len(names) > 0 {
+			extra["tools"] = strings.Join(names, ",")
+		}
+	}
 }
 
 func wantsStream(r *http.Request, body string) bool {

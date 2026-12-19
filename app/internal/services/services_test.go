@@ -26,20 +26,39 @@ func testLog(t *testing.T) (*servicelog.Log, string) {
 
 func readEvents(t *testing.T, dir, service string) []servicelog.Event {
 	t.Helper()
-	f, err := os.Open(filepath.Join(dir, service+".jsonl"))
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && d.Name() == service+".jsonl" {
+			files = append(files, path)
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	if len(files) == 0 {
+		t.Fatalf("no log files for %s in %s", service, dir)
+	}
 	var out []servicelog.Event
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 2<<20)
-	for sc.Scan() {
-		var ev servicelog.Event
-		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
+	for _, p := range files {
+		f, err := os.Open(p)
+		if err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, ev)
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 64<<10), 2<<20)
+		for sc.Scan() {
+			var ev servicelog.Event
+			if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
+				_ = f.Close()
+				t.Fatal(err)
+			}
+			out = append(out, ev)
+		}
+		_ = f.Close()
 	}
 	return out
 }

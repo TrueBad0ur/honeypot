@@ -4,7 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"ssh-honeypot/internal/loot"
 )
+
+func dayPath(dir, svc string, ts int64) string {
+	return filepath.Join(dir, time.Unix(ts, 0).UTC().Format("2006-01-02"), svc+".jsonl")
+}
 
 func TestWriteSeparateFilesAndQuery(t *testing.T) {
 	dir := t.TempDir()
@@ -25,7 +32,18 @@ func TestWriteSeparateFilesAndQuery(t *testing.T) {
 		}
 	}
 	for _, svc := range []string{"ssh", "ollama", "docker", "jenkins", "kubernetes"} {
-		if _, err := os.Stat(filepath.Join(dir, svc+".jsonl")); err != nil {
+		ts := events[0].Time
+		switch svc {
+		case "ollama":
+			ts = 200
+		case "docker":
+			ts = 300
+		case "jenkins":
+			ts = 400
+		case "kubernetes":
+			ts = 500
+		}
+		if _, err := os.Stat(dayPath(dir, svc, ts)); err != nil {
 			t.Fatalf("missing %s log: %v", svc, err)
 		}
 	}
@@ -36,6 +54,9 @@ func TestWriteSeparateFilesAndQuery(t *testing.T) {
 	}
 	if len(all) != 5 || all[0].Time != 500 || all[4].Time != 100 {
 		t.Fatalf("all = %+v", all)
+	}
+	if all[0].Fingerprint == "" {
+		t.Fatal("missing fingerprint")
 	}
 
 	only, err := l.Query(Filter{Service: "ollama"})
@@ -64,5 +85,41 @@ func TestWriteSeparateFilesAndQuery(t *testing.T) {
 	limited, _ := l.Query(Filter{Limit: 2})
 	if len(limited) != 2 || limited[0].Time != 500 || limited[1].Time != 400 {
 		t.Fatalf("limit = %+v", limited)
+	}
+	paged, _ := l.Query(Filter{Limit: 2, Offset: 2})
+	if len(paged) != 2 || paged[0].Time != 300 || paged[1].Time != 200 {
+		t.Fatalf("offset = %+v", paged)
+	}
+}
+
+func TestFiltersAggregationStatsAndDossier(t *testing.T) {
+	dir := t.TempDir()
+	l, _ := Open(dir)
+	base := int64(1700000000)
+	events := []Event{
+		{Time: base + 1, Service: "ollama", RemoteIP: "9.9.9.9", Country: "US", Method: "POST", Path: "/api/generate", Status: 200, Body: "prompt", Headers: map[string]string{"User-Agent": "Bot/1.0"}, Extra: map[string]string{"model": "llama3"}, Artifacts: []loot.Artifact{{Type: "url", Value: "http://x.example/a"}}},
+		{Time: base + 2, Service: "ollama", RemoteIP: "9.9.9.9", Country: "US", Method: "POST", Path: "/api/generate", Status: 200, Body: "prompt", Headers: map[string]string{"User-Agent": "Bot/1.0"}, Extra: map[string]string{"model": "llama3"}},
+		{Time: base + 3, Service: "ssh", RemoteIP: "9.9.9.9", Country: "US", Method: "password", Path: "root", Status: 200, Body: "secret", Extra: map[string]string{"username": "root"}},
+	}
+	for _, ev := range events {
+		if err := l.Write(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := l.Query(Filter{Country: "us", UserAgent: "bot/1", Method: "post", Extra: "model=llama", ArtifactType: "url", Status: 200})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("filtered = %+v err=%v", got, err)
+	}
+	agg, _ := l.Query(Filter{Service: "ollama", Aggregate: true})
+	if len(agg) != 1 || agg[0].Count != 2 || agg[0].FirstSeen != base+1 || agg[0].LastSeen != base+2 {
+		t.Fatalf("aggregate = %+v", agg)
+	}
+	st, err := l.Stats(Filter{IP: "9.9.9.9"})
+	if err != nil || st.Total != 3 || st.ByService["ollama"] != 2 || st.ByCountry["US"] != 3 {
+		t.Fatalf("stats = %+v err=%v", st, err)
+	}
+	dos, err := l.IPSummary("9.9.9.9")
+	if err != nil || dos.Total != 3 || dos.FirstSeen != base+1 || dos.LastSeen != base+3 || dos.ByService["ssh"] != 1 || len(dos.Artifacts) != 1 {
+		t.Fatalf("dossier = %+v err=%v", dos, err)
 	}
 }

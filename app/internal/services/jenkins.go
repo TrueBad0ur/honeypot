@@ -74,6 +74,7 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 					extra["form_encoded"] = "true"
 				}
 			}
+			extra["script_len"] = fmt.Sprint(len(logBody))
 			if routePath == "/scriptText" {
 				respondExtra(w, r, l, logBody, 200, "text/plain; charset=utf-8", "Result: true\n", headers, extra)
 				return

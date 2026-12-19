@@ -2,54 +2,78 @@ package servicelog
 
 import (
 	"bufio"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
+	"ssh-honeypot/internal/geoip"
 	"ssh-honeypot/internal/loot"
 )
 
 const (
-	maxFileSize = 16 << 20 // 16 MB per service log
-	maxBackups  = 3
 	maxBodyLog  = 64 << 10
+	maxQueryRow = 2000
+	maxCollect  = 20000
 )
 
 // Event is one recorded interaction with a honeypot service.
 type Event struct {
-	Time      int64             `json:"time"`
-	Service   string            `json:"service"`
-	RemoteIP  string            `json:"remote_ip,omitempty"`
-	Protocol  string            `json:"protocol,omitempty"`
-	Method    string            `json:"method,omitempty"`
-	Path      string            `json:"path,omitempty"`
-	Status    int               `json:"status,omitempty"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	Body      string            `json:"body,omitempty"`
-	Response  string            `json:"response,omitempty"`
-	Artifacts []loot.Artifact   `json:"artifacts,omitempty"`
-	Extra     map[string]string `json:"extra,omitempty"`
+	Time        int64             `json:"time"`
+	Service     string            `json:"service"`
+	RemoteIP    string            `json:"remote_ip,omitempty"`
+	Protocol    string            `json:"protocol,omitempty"`
+	Method      string            `json:"method,omitempty"`
+	Path        string            `json:"path,omitempty"`
+	Status      int               `json:"status,omitempty"`
+	ConnID      string            `json:"conn_id,omitempty"`
+	Seq         int               `json:"seq,omitempty"`
+	DurationMs  int64             `json:"duration_ms,omitempty"`
+	ReqBytes    int               `json:"req_bytes,omitempty"`
+	RespBytes   int               `json:"resp_bytes,omitempty"`
+	Fingerprint string            `json:"fingerprint,omitempty"`
+	Country     string            `json:"country,omitempty"`
+	ASN         string            `json:"asn,omitempty"`
+	ASOrg       string            `json:"as_org,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Body        string            `json:"body,omitempty"`
+	Response    string            `json:"response,omitempty"`
+	Artifacts   []loot.Artifact   `json:"artifacts,omitempty"`
+	Extra       map[string]string `json:"extra,omitempty"`
+	// Aggregated display fields (set only by Query with Aggregate=true).
+	Count     int   `json:"count,omitempty"`
+	FirstSeen int64 `json:"first_seen,omitempty"`
+	LastSeen  int64 `json:"last_seen,omitempty"`
 }
 
 type Log struct {
 	dir string
 	mu  sync.Mutex
+	geo *geoip.DB
 }
 
 func Open(dir string) (*Log, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create log dir: %w", err)
 	}
 	return &Log{dir: dir}, nil
 }
 
 func (l *Log) Dir() string { return l.dir }
+
+// SetGeo enables country/ASN enrichment for newly written events.
+func (l *Log) SetGeo(db *geoip.DB) {
+	l.mu.Lock()
+	l.geo = db
+	l.mu.Unlock()
+}
 
 func safeService(s string) string {
 	s = strings.ToLower(s)
@@ -65,31 +89,58 @@ func safeService(s string) string {
 	return b.String()
 }
 
-func (l *Log) path(service string) string {
-	return filepath.Join(l.dir, safeService(service)+".jsonl")
+func dateDir(ts int64) string {
+	if ts == 0 {
+		ts = time.Now().Unix()
+	}
+	return time.Unix(ts, 0).UTC().Format("2006-01-02")
 }
 
-// Write appends an event to the JSONL file of its service, rotating by size.
+func (l *Log) path(service string, ts int64) string {
+	return filepath.Join(l.dir, dateDir(ts), safeService(service)+".jsonl")
+}
+
+// ComputeFingerprint returns a stable short hash used for repeat aggregation.
+func ComputeFingerprint(ev Event) string {
+	h := sha1.New()
+	for _, part := range []string{ev.Service, ev.RemoteIP, ev.Protocol, ev.Method, ev.Path, ev.Body} {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// Write appends an event to its daily per-service JSONL file. Files are never
+// rotated or deleted so no collected data is lost.
 func (l *Log) Write(ev Event) error {
 	if ev.Service == "" {
 		return fmt.Errorf("empty service")
 	}
+	if ev.Time == 0 {
+		ev.Time = time.Now().Unix()
+	}
 	if len(ev.Body) > maxBodyLog {
 		ev.Body = ev.Body[:maxBodyLog] + "...[truncated]"
+	}
+	if ev.Fingerprint == "" {
+		ev.Fingerprint = ComputeFingerprint(ev)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.geo != nil && ev.RemoteIP != "" && ev.Country == "" && ev.ASN == "" {
+		cc, asn, org := l.geo.Lookup(ev.RemoteIP)
+		ev.Country, ev.ASN, ev.ASOrg = cc, asn, org
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {
 		return err
 	}
 	line = append(line, '\n')
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	base := l.path(ev.Service)
-	if fi, err := os.Stat(base); err == nil && fi.Size()+int64(len(line)) > maxFileSize {
-		l.rotate(base)
+	p := l.path(ev.Service, ev.Time)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
 	}
-	f, err := os.OpenFile(base, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -98,24 +149,30 @@ func (l *Log) Write(ev Event) error {
 	return err
 }
 
-func (l *Log) rotate(base string) {
-	_ = os.Remove(base + "." + strconv.Itoa(maxBackups))
-	for i := maxBackups - 1; i >= 1; i-- {
-		_ = os.Rename(base+"."+strconv.Itoa(i), base+"."+strconv.Itoa(i+1))
-	}
-	_ = os.Rename(base, base+".1")
-}
-
 type Filter struct {
-	Service string // "" or "all" means all services
-	From    int64  // unix seconds, inclusive; 0 = no lower bound
-	To      int64  // unix seconds, inclusive; 0 = no upper bound
-	IP      string
-	Q       string
-	Limit   int
+	Service      string // "" or "all" means all services
+	From         int64  // unix seconds, inclusive; 0 = no lower bound
+	To           int64  // unix seconds, inclusive; 0 = no upper bound
+	IP           string
+	Q            string
+	Country      string
+	UserAgent    string
+	Method       string
+	ArtifactType string
+	Extra        string
+	Status       int
+	Limit        int
+	Offset       int
+	Aggregate    bool
 }
 
-var services = []string{"ssh", "ollama", "docker", "jenkins", "kubernetes"}
+var services = []string{
+	"ssh", "ollama", "docker", "jenkins", "kubernetes",
+	"etcd", "comfyui", "jupyter", "litellm", "memcached", "telnet", "viewer",
+}
+
+// Services returns the known service names for UI filters.
+func Services() []string { return append([]string(nil), services...) }
 
 func (f Filter) matches(ev Event) bool {
 	svc := f.Service
@@ -134,71 +191,134 @@ func (f Filter) matches(ev Event) bool {
 	if f.IP != "" && !strings.Contains(ev.RemoteIP, f.IP) {
 		return false
 	}
+	if f.Country != "" && !strings.EqualFold(ev.Country, f.Country) {
+		return false
+	}
+	if f.Status != 0 && ev.Status != f.Status {
+		return false
+	}
+	if f.Method != "" && !strings.EqualFold(ev.Method, f.Method) {
+		if !strings.Contains(strings.ToLower(ev.Method), strings.ToLower(f.Method)) {
+			return false
+		}
+	}
+	if f.UserAgent != "" {
+		ua := ev.Headers["User-Agent"]
+		if !strings.Contains(strings.ToLower(ua), strings.ToLower(f.UserAgent)) {
+			return false
+		}
+	}
+	if f.ArtifactType != "" {
+		found := false
+		for _, a := range ev.Artifacts {
+			if strings.EqualFold(a.Type, f.ArtifactType) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	if f.Extra != "" {
+		needle := strings.ToLower(f.Extra)
+		hay := ""
+		for k, v := range ev.Extra {
+			hay += " " + k + "=" + v
+		}
+		if !strings.Contains(strings.ToLower(hay), needle) {
+			return false
+		}
+	}
 	if f.Q != "" {
 		q := strings.ToLower(f.Q)
-		hay := strings.ToLower(ev.Method + " " + ev.Path + " " + ev.Body + " " + ev.Response + " " + ev.RemoteIP + " " + ev.Service)
-		if !strings.Contains(hay, q) {
+		var b strings.Builder
+		b.WriteString(ev.Method + " " + ev.Path + " " + ev.Body + " " + ev.Response + " " + ev.RemoteIP + " " + ev.Service + " " + ev.Country + " " + ev.ASN + " " + ev.ASOrg)
+		for k, v := range ev.Headers {
+			b.WriteString(" " + k + ":" + v)
+		}
+		for _, a := range ev.Artifacts {
+			b.WriteString(" " + a.Type + ":" + a.Value)
+		}
+		for k, v := range ev.Extra {
+			b.WriteString(" " + k + "=" + v)
+		}
+		if !strings.Contains(strings.ToLower(b.String()), q) {
 			return false
 		}
 	}
 	return true
 }
 
-// Query scans service log files (newest file first) and returns matching events
-// sorted newest-first, capped at Limit (default 500, max 2000).
-func (l *Log) Query(f Filter) ([]Event, error) {
-	limit := f.Limit
-	if limit <= 0 {
-		limit = 500
+func isDateName(name string) bool {
+	if len(name) != 10 {
+		return false
 	}
-	if limit > 2000 {
-		limit = 2000
-	}
-
-	selected := services
-	if f.Service != "" && f.Service != "all" {
-		selected = []string{safeService(f.Service)}
-	}
-	var result []Event
-	for _, svc := range selected {
-		base := l.path(svc)
-		// newest file first: base, base.1, base.2, base.3
-		files := []string{base}
-		for i := 1; i <= maxBackups; i++ {
-			files = append(files, base+"."+strconv.Itoa(i))
-		}
-		matchedInService := 0
-		for _, path := range files {
-			n, err := l.scan(path, f, limit, &result)
-			if err != nil {
-				return nil, err
-			}
-			matchedInService += n
-			if matchedInService >= limit {
-				break
-			}
-		}
-	}
-	sort.SliceStable(result, func(i, j int) bool { return result[i].Time > result[j].Time })
-	if len(result) > limit {
-		result = result[:limit]
-	}
-	return result, nil
+	_, err := time.Parse("2006-01-02", name)
+	return err == nil
 }
 
-func (l *Log) scan(path string, f Filter, limit int, result *[]Event) (int, error) {
+// dateDirs returns matching day directories newest first.
+func (l *Log) dateDirs(fromDate, toDate string) ([]string, error) {
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var dirs []string
+	for _, e := range entries {
+		if !e.IsDir() || !isDateName(e.Name()) {
+			continue
+		}
+		name := e.Name()
+		if fromDate != "" && name < fromDate {
+			continue
+		}
+		if toDate != "" && name > toDate {
+			continue
+		}
+		dirs = append(dirs, name)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(dirs)))
+	return dirs, nil
+}
+
+func (l *Log) dayFiles(day string, service string) []string {
+	dir := filepath.Join(l.dir, day)
+	if service != "" {
+		p := filepath.Join(dir, service+".jsonl")
+		if _, err := os.Stat(p); err == nil {
+			return []string{p}
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
+			files = append(files, filepath.Join(dir, e.Name()))
+		}
+	}
+	sort.Strings(files)
+	return files
+}
+
+func scanFile(path string, fn func(Event) bool) error {
 	fh, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, nil
+			return nil
 		}
-		return 0, err
+		return err
 	}
 	defer fh.Close()
-
 	sc := bufio.NewScanner(fh)
 	sc.Buffer(make([]byte, 64<<10), 2<<20)
-	matched := 0
 	for sc.Scan() {
 		line := sc.Bytes()
 		if len(line) == 0 {
@@ -208,23 +328,297 @@ func (l *Log) scan(path string, f Filter, limit int, result *[]Event) (int, erro
 		if err := json.Unmarshal(line, &ev); err != nil {
 			continue
 		}
-		if !f.matches(ev) {
-			continue
-		}
-		*result = append(*result, ev)
-		matched++
-		// Bound memory for huge files: keep only the newest matches seen so far.
-		if len(*result) > limit && len(*result) > 4*limit {
-			sort.SliceStable(*result, func(i, j int) bool { return (*result)[i].Time > (*result)[j].Time })
-			*result = (*result)[:limit]
+		if !fn(ev) {
+			return nil
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return matched, err
+	return sc.Err()
+}
+
+func (l *Log) selectedService(f Filter) string {
+	if f.Service == "" || f.Service == "all" {
+		return ""
 	}
-	if len(*result) > limit {
-		sort.SliceStable(*result, func(i, j int) bool { return (*result)[i].Time > (*result)[j].Time })
-		*result = (*result)[:limit]
+	return safeService(f.Service)
+}
+
+func dateBounds(f Filter) (string, string) {
+	fromDate, toDate := "", ""
+	if f.From > 0 {
+		fromDate = time.Unix(f.From, 0).UTC().Format("2006-01-02")
 	}
-	return matched, nil
+	if f.To > 0 {
+		toDate = time.Unix(f.To, 0).UTC().Format("2006-01-02")
+	}
+	return fromDate, toDate
+}
+
+// Query scans daily service logs (newest day first) and returns matching events
+// sorted newest-first. Supports offset pagination and repeat aggregation.
+func (l *Log) Query(f Filter) ([]Event, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 500
+	}
+	if limit > maxQueryRow {
+		limit = maxQueryRow
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > maxCollect {
+		offset = maxCollect
+	}
+	keep := limit + offset
+	if keep > maxCollect {
+		keep = maxCollect
+	}
+	rawNeed := keep
+	if f.Aggregate {
+		rawNeed = keep * 5
+		if rawNeed > maxCollect {
+			rawNeed = maxCollect
+		}
+	}
+
+	svc := l.selectedService(f)
+	fromDate, toDate := dateBounds(f)
+	days, err := l.dateDirs(fromDate, toDate)
+	if err != nil {
+		return nil, err
+	}
+	var result []Event
+	for _, day := range days {
+		for _, path := range l.dayFiles(day, svc) {
+			_ = scanFile(path, func(ev Event) bool {
+				if f.matches(ev) {
+					result = append(result, ev)
+					if len(result) > rawNeed*2 {
+						sort.SliceStable(result, func(i, j int) bool { return result[i].Time > result[j].Time })
+						result = result[:rawNeed]
+					}
+				}
+				return true
+			})
+		}
+		sort.SliceStable(result, func(i, j int) bool { return result[i].Time > result[j].Time })
+		if len(result) > rawNeed {
+			result = result[:rawNeed]
+		}
+		if len(result) >= rawNeed {
+			break
+		}
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+
+	if f.Aggregate {
+		seen := make(map[string]int, len(result))
+		agg := make([]Event, 0, len(result))
+		for _, ev := range result {
+			fp := ev.Fingerprint
+			if fp == "" {
+				fp = ComputeFingerprint(ev)
+				ev.Fingerprint = fp
+			}
+			if idx, ok := seen[fp]; ok {
+				agg[idx].Count++
+				if ev.Time < agg[idx].FirstSeen {
+					agg[idx].FirstSeen = ev.Time
+				}
+				if ev.Time > agg[idx].LastSeen {
+					agg[idx].LastSeen = ev.Time
+				}
+				continue
+			}
+			ev.Count = 1
+			ev.FirstSeen = ev.Time
+			ev.LastSeen = ev.Time
+			seen[fp] = len(agg)
+			agg = append(agg, ev)
+		}
+		result = agg
+	}
+	if offset >= len(result) {
+		return nil, nil
+	}
+	result = result[offset:]
+	if len(result) > limit {
+		result = result[:limit]
+	}
+	return result, nil
+}
+
+// Stream scans every matching event in chronological date order without limit.
+// It is intended for exports and offline processing.
+func (l *Log) Stream(f Filter, fn func(Event) error) error {
+	f.Limit, f.Offset, f.Aggregate = 0, 0, false
+	svc := l.selectedService(f)
+	fromDate, toDate := dateBounds(f)
+	days, err := l.dateDirs(fromDate, toDate)
+	if err != nil {
+		return err
+	}
+	var fnErr error
+	for i := len(days) - 1; i >= 0; i-- {
+		for _, path := range l.dayFiles(days[i], svc) {
+			if err := scanFile(path, func(ev Event) bool {
+				if !f.matches(ev) {
+					return true
+				}
+				if err := fn(ev); err != nil {
+					fnErr = err
+					return false
+				}
+				return true
+			}); err != nil {
+				return err
+			}
+			if fnErr != nil {
+				return fnErr
+			}
+		}
+	}
+	return nil
+}
+
+// Stats aggregates counts across all matching events.
+type StatsResult struct {
+	Total         int            `json:"total"`
+	ByService     map[string]int `json:"by_service"`
+	ByDay         map[string]int `json:"by_day"`
+	ByCountry     map[string]int `json:"by_country"`
+	ArtifactTypes map[string]int `json:"artifact_types"`
+	TopIPs        []IPCount      `json:"top_ips"`
+}
+
+type IPCount struct {
+	IP    string `json:"ip"`
+	Count int    `json:"count"`
+}
+
+func (l *Log) Stats(f Filter) (*StatsResult, error) {
+	f.Limit, f.Offset, f.Aggregate = 0, 0, false
+	res := &StatsResult{
+		ByService:     map[string]int{},
+		ByDay:         map[string]int{},
+		ByCountry:     map[string]int{},
+		ArtifactTypes: map[string]int{},
+	}
+	ipCounts := map[string]int{}
+	svc := l.selectedService(f)
+	fromDate, toDate := dateBounds(f)
+	days, err := l.dateDirs(fromDate, toDate)
+	if err != nil {
+		return nil, err
+	}
+	for _, day := range days {
+		for _, path := range l.dayFiles(day, svc) {
+			if err := scanFile(path, func(ev Event) bool {
+				if !f.matches(ev) {
+					return true
+				}
+				res.Total++
+				res.ByService[ev.Service]++
+				res.ByDay[dateDir(ev.Time)]++
+				if ev.Country != "" {
+					res.ByCountry[ev.Country]++
+				}
+				if ev.RemoteIP != "" {
+					ipCounts[ev.RemoteIP]++
+				}
+				for _, a := range ev.Artifacts {
+					res.ArtifactTypes[a.Type]++
+				}
+				return true
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for ip, c := range ipCounts {
+		res.TopIPs = append(res.TopIPs, IPCount{IP: ip, Count: c})
+	}
+	sort.Slice(res.TopIPs, func(i, j int) bool {
+		if res.TopIPs[i].Count != res.TopIPs[j].Count {
+			return res.TopIPs[i].Count > res.TopIPs[j].Count
+		}
+		return res.TopIPs[i].IP < res.TopIPs[j].IP
+	})
+	if len(res.TopIPs) > 20 {
+		res.TopIPs = res.TopIPs[:20]
+	}
+	return res, nil
+}
+
+// IPSummary is a cross-service dossier for one attacker IP.
+type IPSummary struct {
+	IP        string          `json:"ip"`
+	Country   string          `json:"country,omitempty"`
+	ASN       string          `json:"asn,omitempty"`
+	ASOrg     string          `json:"as_org,omitempty"`
+	FirstSeen int64           `json:"first_seen"`
+	LastSeen  int64           `json:"last_seen"`
+	Total     int             `json:"total"`
+	ByService map[string]int  `json:"by_service"`
+	Usernames map[string]int  `json:"usernames,omitempty"`
+	Artifacts []loot.Artifact `json:"artifacts,omitempty"`
+	Recent    []Event         `json:"recent,omitempty"`
+}
+
+func (l *Log) IPSummary(ip string) (*IPSummary, error) {
+	sum := &IPSummary{IP: ip, ByService: map[string]int{}, Usernames: map[string]int{}}
+	artSeen := map[string]bool{}
+	svc := ""
+	days, err := l.dateDirs("", "")
+	if err != nil {
+		return nil, err
+	}
+	for _, day := range days {
+		for _, path := range l.dayFiles(day, svc) {
+			if err := scanFile(path, func(ev Event) bool {
+				if ev.RemoteIP != ip {
+					return true
+				}
+				sum.Total++
+				if sum.FirstSeen == 0 || ev.Time < sum.FirstSeen {
+					sum.FirstSeen = ev.Time
+				}
+				if ev.Time > sum.LastSeen {
+					sum.LastSeen = ev.Time
+				}
+				sum.ByService[ev.Service]++
+				if sum.Country == "" && ev.Country != "" {
+					sum.Country, sum.ASN, sum.ASOrg = ev.Country, ev.ASN, ev.ASOrg
+				}
+				if u := ev.Extra["username"]; u != "" {
+					sum.Usernames[u]++
+				} else if ev.Service == "ssh" && (ev.Method == "password" || ev.Method == "publickey" || ev.Method == "keyboard-interactive") && ev.Path != "" {
+					sum.Usernames[ev.Path]++
+				}
+				for _, a := range ev.Artifacts {
+					key := a.Type + "\x00" + a.Value
+					if !artSeen[key] && len(sum.Artifacts) < 200 {
+						artSeen[key] = true
+						sum.Artifacts = append(sum.Artifacts, a)
+					}
+				}
+				sum.Recent = append(sum.Recent, ev)
+				if len(sum.Recent) > 200 {
+					sort.SliceStable(sum.Recent, func(i, j int) bool { return sum.Recent[i].Time > sum.Recent[j].Time })
+					sum.Recent = sum.Recent[:100]
+				}
+				return true
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	sort.SliceStable(sum.Recent, func(i, j int) bool { return sum.Recent[i].Time > sum.Recent[j].Time })
+	if len(sum.Recent) > 100 {
+		sum.Recent = sum.Recent[:100]
+	}
+	return sum, nil
 }

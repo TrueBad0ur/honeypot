@@ -5,53 +5,100 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SSH Honeypot — Logs</title>
 <style>
-  :root { color-scheme: dark light; --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; }
+  :root { color-scheme: dark light; --bg:#0d1117; --panel:#161b22; --panel2:#1c2430; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --good:#3fb950; --warn:#f0883e; --bad:#f85149; }
   @media (prefers-color-scheme: light) {
-    :root { --bg:#f6f8fa; --panel:#ffffff; --border:#d0d7de; --fg:#1f2328; --muted:#656d76; --accent:#0969da; }
+    :root { --bg:#f6f8fa; --panel:#ffffff; --panel2:#eef2f7; --border:#d0d7de; --fg:#1f2328; --muted:#656d76; --accent:#0969da; --good:#1a7f37; --warn:#bc4c00; --bad:#cf222e; }
   }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--bg); color:var(--fg); }
+  a { color:var(--accent); }
   header { padding:14px 18px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
   h1 { font-size:16px; margin:0; font-weight:600; }
+  h2 { font-size:14px; margin:0; font-weight:600; }
+  h3 { font-size:12px; margin:0 0 8px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
   .badge { font-size:11px; padding:2px 7px; border:1px solid var(--border); border-radius:999px; color:var(--muted); }
+  .live-badge { color:var(--good); border-color:var(--good); font-weight:600; animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.45; } }
+  .hidden { display:none !important; }
+  .muted { color:var(--muted); }
+  .small { font-size:11px; }
   .filters { display:flex; flex-wrap:wrap; gap:10px; align-items:end; padding:12px 18px; border-bottom:1px solid var(--border); background:var(--panel); }
   .filters label { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); }
   input, select, button { background:var(--bg); color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font:inherit; }
-  button { cursor:pointer; background:var(--accent); color:#fff; border-color:transparent; }
-  button.secondary { background:var(--panel); color:var(--fg); border-color:var(--border); }
-  .status { padding:8px 18px; color:var(--muted); font-size:12px; }
+  input[type="checkbox"] { padding:0; }
+  button, a.button-link { cursor:pointer; background:var(--accent); color:#fff; border-color:transparent; border-radius:6px; padding:6px 10px; text-decoration:none; display:inline-block; font:inherit; }
+  button.secondary, a.button-link.secondary { background:var(--panel); color:var(--fg); border:1px solid var(--border); }
+  button:disabled { opacity:.55; cursor:default; }
+  .checkbox { flex-direction:row !important; align-items:center; gap:6px !important; padding-bottom:6px; color:var(--fg) !important; font-size:12px !important; }
+  .status { padding:8px 18px; color:var(--muted); font-size:12px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  .stats { padding:12px 18px 4px; border-bottom:1px solid var(--border); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+  .card-label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .card-value { font-size:20px; font-weight:700; margin-top:2px; }
+  .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; padding-bottom:12px; }
+  .chart { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; min-width:0; }
+  .chart-body { max-height:260px; overflow:auto; }
+  .bar-row { display:grid; grid-template-columns:minmax(70px, 34%) 1fr auto; gap:8px; align-items:center; padding:2px 0; font-size:12px; }
+  .bar-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar-label .link-btn { background:none; border:none; color:var(--accent); padding:0; border-radius:0; text-align:left; font:inherit; cursor:pointer; }
+  .bar-track { height:9px; background:var(--panel2); border-radius:999px; overflow:hidden; }
+  .bar-fill { height:100%; background:var(--accent); border-radius:999px; min-width:2px; }
+  .bar-count { color:var(--muted); font-variant-numeric:tabular-nums; }
   .table-wrap { overflow:auto; padding:0 18px 24px; }
   table { border-collapse:collapse; width:100%; font-size:12px; }
   th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
   th { position:sticky; top:0; background:var(--panel); z-index:1; white-space:nowrap; }
+  tbody tr.event-row { cursor:pointer; }
+  tbody tr.event-row:hover { background:var(--panel); }
   td.time, td.mono { white-space:nowrap; }
   td.path { max-width:520px; word-break:break-all; }
-  .svc { font-weight:600; }
-  .svc-ssh { color:#d2a8ff; } .svc-ollama { color:#3fb950; } .svc-docker { color:#58a6ff; } .svc-jenkins { color:#f0883e; } .svc-kubernetes { color:#79c0ff; }
-  details summary { cursor:pointer; color:var(--accent); }
-  pre { margin:6px 0 0; padding:8px; background:var(--panel); border:1px solid var(--border); border-radius:6px; white-space:pre-wrap; word-break:break-all; max-height:320px; overflow:auto; }
+  .svc-badge { display:inline-block; font-weight:600; padding:1px 6px; border:1px solid var(--border); border-radius:4px; white-space:nowrap; }
+  .svc-ssh { color:#d2a8ff; } .svc-ollama { color:#3fb950; } .svc-docker { color:#58a6ff; } .svc-jenkins { color:#f0883e; }
+  .svc-kubernetes { color:#79c0ff; } .svc-etcd { color:#ffa657; } .svc-comfyui { color:#ff7b72; } .svc-jupyter { color:#f2cc60; }
+  .svc-litellm { color:#56d4dd; } .svc-memcached { color:#d2a8ff; } .svc-telnet { color:#7ee787; } .svc-viewer { color:#8b949e; }
+  .agg-badge { display:inline-block; padding:0 5px; border-radius:4px; background:var(--panel2); border:1px solid var(--border); color:var(--accent); font-weight:600; font-size:11px; }
+  .ip-link { font-weight:600; text-decoration:none; }
+  .ip-link:hover { text-decoration:underline; }
   .tag { display:inline-block; margin:2px 4px 0 0; padding:1px 6px; border:1px solid var(--border); border-radius:4px; font-size:11px; color:var(--muted); }
   .empty { padding:24px; color:var(--muted); text-align:center; }
-  .checkbox { flex-direction:row !important; align-items:center; gap:6px !important; padding-bottom:6px; }
-  .checkbox input { padding:0; }
+  .small-btn { padding:2px 7px; font-size:11px; }
+  details summary { cursor:pointer; color:var(--accent); }
+  pre { margin:6px 0 0; padding:8px; background:var(--panel); border:1px solid var(--border); border-radius:6px; white-space:pre-wrap; word-break:break-all; max-height:320px; overflow:auto; }
+  .detail-row td { background:var(--panel); padding:10px 12px; }
+  .detail-box { display:flex; flex-direction:column; gap:10px; }
+  .meta-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:6px 12px; }
+  .meta-item { min-width:0; }
+  .meta-label { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.03em; }
+  .meta-value { word-break:break-all; }
+  .detail-section-title { color:var(--accent); font-size:11px; margin:0 0 3px; text-transform:uppercase; letter-spacing:.04em; }
+  .pager { padding:0 18px 24px; }
+  .overlay { position:fixed; inset:0; background:rgba(0,0,0,.62); z-index:50; display:flex; align-items:flex-start; justify-content:center; padding:24px 12px; overflow:auto; }
+  .dossier-panel { background:var(--bg); border:1px solid var(--border); border-radius:10px; width:min(920px, 100%); max-height:calc(100vh - 48px); display:flex; flex-direction:column; box-shadow:0 18px 60px rgba(0,0,0,.5); }
+  .dossier-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; border-bottom:1px solid var(--border); }
+  .dossier-panel > div#dossier-body { padding:14px 16px; overflow:auto; }
+  .dossier-summary { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:14px; }
+  .dossier-section { margin-top:14px; }
+  .dossier-section h3 { margin-bottom:6px; }
+  .artifact-row { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; padding:4px 0; border-bottom:1px solid var(--border); }
+  .artifact-row .artifact-value { word-break:break-all; flex:1 1 240px; }
+  .recent-event { display:grid; grid-template-columns:minmax(130px, 190px) 80px 1fr 50px; gap:8px; padding:3px 0; border-bottom:1px solid var(--border); font-size:12px; align-items:baseline; }
+  .recent-event .path { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .copy-btn { padding:1px 7px; font-size:11px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Honeypot logs</h1>
   <span class="badge">HTTPS</span>
-  <span class="badge">SSH · Ollama · Docker · Jenkins · Kubernetes</span>
+  <span class="badge">SSH · Ollama · Docker · Jenkins · Kubernetes · …</span>
+  <span class="badge live-badge hidden" id="live-indicator">● LIVE</span>
 </header>
 
 <div class="filters">
   <label>Service
     <select id="f-service">
-      <option value="all">All</option>
-      <option value="ssh">SSH</option>
-      <option value="ollama">Ollama</option>
-      <option value="docker">Docker API</option>
-      <option value="jenkins">Jenkins</option>
-      <option value="kubernetes">Kubernetes</option>
+      <option value="all">All services</option>
     </select>
   </label>
   <label>From
@@ -62,6 +109,24 @@
   </label>
   <label>IP
     <input id="f-ip" type="text" placeholder="1.2.3.4">
+  </label>
+  <label>Country
+    <input id="f-country" type="text" placeholder="US">
+  </label>
+  <label>User-Agent
+    <input id="f-ua" type="text" placeholder="curl">
+  </label>
+  <label>Method
+    <input id="f-method" type="text" placeholder="POST">
+  </label>
+  <label>Status
+    <input id="f-status" type="number" placeholder="200">
+  </label>
+  <label>Artifact type
+    <input id="f-artifact" type="text" placeholder="url">
+  </label>
+  <label>Extra
+    <input id="f-extra" type="text" placeholder="username=root">
   </label>
   <label>Search
     <input id="f-q" type="text" placeholder="path, command, body...">
@@ -74,12 +139,32 @@
       <option>2000</option>
     </select>
   </label>
-  <button id="refresh">Refresh</button>
-  <button id="clear" class="secondary">Reset</button>
-  <label class="checkbox"><input id="auto" type="checkbox"> auto 10s</label>
+  <label class="checkbox"><input id="f-aggregate" type="checkbox"> Aggregate repeats</label>
+  <label class="checkbox"><input id="f-live" type="checkbox"> Live (5s)</label>
+  <button id="apply" type="button">Apply</button>
+  <button id="reset" class="secondary" type="button">Reset</button>
+  <button id="dossier-btn" class="secondary" type="button">Dossier</button>
+  <a id="export-json" class="button-link secondary" href="/api/export?format=json">Export JSON</a>
+  <a id="export-csv" class="button-link secondary" href="/api/export?format=csv">Export CSV</a>
 </div>
 
 <div class="status" id="status">Loading…</div>
+
+<section class="stats" id="stats">
+  <div class="cards">
+    <div class="card"><div class="card-label">Total events</div><div class="card-value" id="stat-total">—</div></div>
+    <div class="card"><div class="card-label">Services</div><div class="card-value" id="stat-services">—</div></div>
+    <div class="card"><div class="card-label">Countries</div><div class="card-value" id="stat-countries">—</div></div>
+    <div class="card"><div class="card-label">Artifact types</div><div class="card-value" id="stat-artifacts">—</div></div>
+  </div>
+  <div class="charts">
+    <div class="chart"><h3>By service</h3><div class="chart-body" id="chart-service"></div></div>
+    <div class="chart"><h3>By country</h3><div class="chart-body" id="chart-country"></div></div>
+    <div class="chart"><h3>By day</h3><div class="chart-body" id="chart-day"></div></div>
+    <div class="chart"><h3>Artifact types</h3><div class="chart-body" id="chart-artifact"></div></div>
+    <div class="chart"><h3>Top IPs</h3><div class="chart-body" id="chart-ips"></div></div>
+  </div>
+</section>
 
 <div class="table-wrap">
   <table>
@@ -88,8 +173,7 @@
         <th>Time</th>
         <th>Service</th>
         <th>IP</th>
-        <th>Proto</th>
-        <th>Method</th>
+        <th>Protocol / Method</th>
         <th>Path / Command</th>
         <th>Status</th>
         <th>Details</th>
@@ -99,157 +183,741 @@
   </table>
 </div>
 
-<script>
-const $ = id => document.getElementById(id);
-let loading = false;
-let timer = null;
+<div class="pager">
+  <button id="load-more" class="secondary hidden" type="button">Load More</button>
+</div>
 
-function toUnix(v) {
-  if (!v) return '';
-  const d = new Date(v);
+<div id="dossier-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="dossier-title">
+  <div class="dossier-panel">
+    <div class="dossier-head">
+      <h2 id="dossier-title">IP dossier</h2>
+      <button id="dossier-close" class="secondary" type="button">Close</button>
+    </div>
+    <div id="dossier-body"></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+function escapeHtml(value) {
+  return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, ch => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[ch]));
+}
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  if (cls) node.className = cls;
+  return node;
+}
+
+function fmtLocal(ts) {
+  if (!ts) return '';
+  const d = new Date(Number(ts) * 1000);
   if (isNaN(d.getTime())) return '';
+  return d.toLocaleString();
+}
+
+function fmtUTC(ts) {
+  if (!ts) return '';
+  const d = new Date(Number(ts) * 1000);
+  if (isNaN(d.getTime())) return '';
+  return d.toISOString();
+}
+
+function toUnixInput(v) {
+  if (!v) return null;
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return null;
   return Math.floor(d.getTime() / 1000);
 }
 
-function make(tag, text, cls) {
-  const el = document.createElement(tag);
-  if (text !== undefined && text !== null) el.textContent = String(text);
-  if (cls) el.className = cls;
-  return el;
+function buildFilterParams() {
+  const params = new URLSearchParams();
+  const service = $('f-service').value || 'all';
+  params.set('service', service);
+  const from = toUnixInput($('f-from').value);
+  if (from !== null) params.set('from', String(from));
+  const to = toUnixInput($('f-to').value);
+  if (to !== null) params.set('to', String(to));
+  const fields = [
+    ['ip', 'f-ip'],
+    ['country', 'f-country'],
+    ['ua', 'f-ua'],
+    ['method', 'f-method'],
+    ['status', 'f-status'],
+    ['artifact', 'f-artifact'],
+    ['extra', 'f-extra'],
+    ['q', 'f-q']
+  ];
+  fields.forEach(([key, id]) => {
+    const v = $(id).value.trim();
+    if (v) params.set(key, v);
+  });
+  return params;
 }
 
-function detailsCell(ev) {
+let state = {
+  events: [],
+  hasMore: false,
+  querySeq: 0,
+  loading: false,
+  loadingMore: false,
+  baseParams: new URLSearchParams(),
+  limit: 500,
+  aggregate: false,
+  liveTimer: null,
+  dossierSeq: 0
+};
+
+function updateExportLinks() {
+  const base = buildFilterParams().toString();
+  const suffix = base ? '&' + base : '';
+  $('export-json').href = '/api/export?format=json' + suffix;
+  $('export-csv').href = '/api/export?format=csv' + suffix;
+}
+
+function setStatus(text) {
+  $('status').textContent = text;
+}
+
+function timeCell(ev) {
+  const td = el('td', null, 'time');
+  const agg = !!ev.count;
+  if (agg) {
+    td.appendChild(el('span', 'x' + (ev.count || 1), 'agg-badge'));
+    td.appendChild(document.createTextNode(' '));
+  }
+  const first = Number(ev.first_seen || ev.time || 0);
+  const last = Number(ev.last_seen || ev.time || 0);
+  if (agg && first && last && first !== last) {
+    td.appendChild(el('span', fmtLocal(first) + ' – ' + fmtLocal(last)));
+    td.title = 'UTC: ' + fmtUTC(first) + ' – ' + fmtUTC(last);
+  } else {
+    const ts = Number(ev.time || first || 0);
+    td.appendChild(el('span', ts ? fmtLocal(ts) : ''));
+    if (ts) td.title = 'UTC: ' + fmtUTC(ts);
+  }
+  return td;
+}
+
+function serviceCell(ev) {
+  const td = el('td');
+  const svc = ev.service || '';
+  const safeClass = svc.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const badge = el('span', svc || '—', 'svc-badge' + (safeClass ? ' svc-' + safeClass : ''));
+  td.appendChild(badge);
+  return td;
+}
+
+function ipCell(ev) {
+  const td = el('td', null, 'mono ip-cell');
+  const ip = ev.remote_ip || '';
+  if (!ip) {
+    td.textContent = '—';
+    return td;
+  }
+  const link = el('a', ip, 'ip-link');
+  link.href = '#';
+  link.title = 'Open dossier for ' + ip;
+  link.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    openDossier(ip);
+  });
+  td.appendChild(link);
+  const sub = [];
+  if (ev.country) sub.push(ev.country);
+  if (ev.asn) sub.push(ev.asn);
+  if (sub.length) {
+    const small = el('div', sub.join(' · '), 'muted small');
+    if (ev.as_org) small.title = ev.as_org;
+    td.appendChild(small);
+  }
+  return td;
+}
+
+function protoMethodCell(ev) {
+  const td = el('td', null, 'mono');
+  const parts = [];
+  if (ev.protocol) parts.push(ev.protocol);
+  if (ev.method) parts.push(ev.method);
+  td.textContent = parts.join(' / ') || '—';
+  return td;
+}
+
+function pathCell(ev) {
+  return el('td', ev.path || '—', 'path');
+}
+
+function statusCell(ev) {
+  const td = el('td');
+  if (ev.status) td.appendChild(el('span', ev.status, 'tag'));
+  return td;
+}
+
+function kvPre(obj) {
+  const pre = document.createElement('pre');
+  const keys = Object.keys(obj || {}).sort();
+  pre.textContent = keys.map(k => k + ': ' + obj[k]).join('\n');
+  return pre;
+}
+
+function detailSection(parent, title, node) {
   const wrap = document.createElement('div');
-  const hasBody = ev.body && ev.body.length;
-  const hasResp = ev.response && ev.response.length;
-  const hasHeaders = ev.headers && Object.keys(ev.headers).length;
-  const hasExtra = ev.extra && Object.keys(ev.extra).length;
-  const hasArt = ev.artifacts && ev.artifacts.length;
-  const summaryText = [
-    hasBody ? 'body' : null,
-    hasResp ? 'response' : null,
-    hasHeaders ? 'headers' : null,
-    hasExtra ? 'extra' : null,
-    hasArt ? 'artifacts(' + ev.artifacts.length + ')' : null
-  ].filter(Boolean).join(', ');
-
-  if (!summaryText) {
-    wrap.appendChild(make('span', '—', 'tag'));
-    return wrap;
-  }
-  const det = document.createElement('details');
-  const sum = document.createElement('summary');
-  sum.textContent = summaryText;
-  det.appendChild(sum);
-
-  if (hasArt) {
-    const div = document.createElement('div');
-    div.style.marginTop = '6px';
-    ev.artifacts.forEach(a => div.appendChild(make('span', (a.type || a.Type) + ': ' + (a.value || a.Value), 'tag')));
-    det.appendChild(div);
-  }
-  if (hasExtra) {
-    det.appendChild(make('div', 'extra', 'tag'));
-    const pre = make('pre', Object.entries(ev.extra).map(([k, v]) => k + ': ' + v).join('\n'));
-    det.appendChild(pre);
-  }
-  if (hasHeaders) {
-    det.appendChild(make('div', 'headers', 'tag'));
-    const pre = make('pre', Object.entries(ev.headers).map(([k, v]) => k + ': ' + v).join('\n'));
-    det.appendChild(pre);
-  }
-  if (hasBody) {
-    det.appendChild(make('div', 'body', 'tag'));
-    det.appendChild(make('pre', ev.body));
-  }
-  if (hasResp) {
-    det.appendChild(make('div', 'response', 'tag'));
-    const resp = ev.response.length > 20000 ? ev.response.slice(0, 20000) + '\n...[truncated]' : ev.response;
-    det.appendChild(make('pre', resp));
-  }
-  wrap.appendChild(det);
-  return wrap;
+  wrap.appendChild(el('div', title, 'detail-section-title'));
+  wrap.appendChild(node);
+  parent.appendChild(wrap);
 }
 
-function render(events) {
-  const tbody = $('rows');
-  tbody.textContent = '';
-  if (!events.length) {
-    const tr = document.createElement('tr');
-    const td = make('td', 'No events', 'empty');
-    td.colSpan = 8;
-    tr.appendChild(td);
-    tbody.appendChild(tr);
+function buildDetailRow(ev) {
+  const tr = el('tr', null, 'detail-row');
+  const td = document.createElement('td');
+  td.colSpan = 7;
+  const box = el('div', null, 'detail-box');
+  const meta = el('div', null, 'meta-grid');
+  const items = [
+    ['Time', ev.time ? fmtLocal(ev.time) : '—', ev.time ? 'UTC ' + fmtUTC(ev.time) : ''],
+    ['Service', ev.service || '—'],
+    ['Remote IP', ev.remote_ip || '—'],
+    ['Protocol', ev.protocol || '—'],
+    ['Method', ev.method || '—'],
+    ['Path', ev.path || '—'],
+    ['Status', ev.status || '—'],
+    ['Duration', ev.duration_ms ? ev.duration_ms + ' ms' : '—'],
+    ['Req bytes', ev.req_bytes || '—'],
+    ['Resp bytes', ev.resp_bytes || '—'],
+    ['Conn ID', ev.conn_id || '—'],
+    ['Seq', ev.seq || '—'],
+    ['Fingerprint', ev.fingerprint || '—'],
+    ['Country', ev.country || '—'],
+    ['ASN', ev.asn || '—'],
+    ['AS org', ev.as_org || '—']
+  ];
+  if (ev.count) {
+    items.push(['Count', 'x' + ev.count]);
+    items.push(['First seen', ev.first_seen ? fmtLocal(ev.first_seen) : '—', ev.first_seen ? 'UTC ' + fmtUTC(ev.first_seen) : '']);
+    items.push(['Last seen', ev.last_seen ? fmtLocal(ev.last_seen) : '—', ev.last_seen ? 'UTC ' + fmtUTC(ev.last_seen) : '']);
+  }
+  items.forEach(([label, value, title]) => {
+    const item = el('div', null, 'meta-item');
+    item.appendChild(el('div', label, 'meta-label'));
+    const val = el('div', value, 'meta-value');
+    if (title) {
+      const hint = el('div', title, 'muted small');
+      val.appendChild(hint);
+    }
+    item.appendChild(val);
+    meta.appendChild(item);
+  });
+  box.appendChild(meta);
+
+  if (ev.artifacts && ev.artifacts.length) {
+    const artWrap = document.createElement('div');
+    ev.artifacts.forEach(a => {
+      const type = (a && (a.type || a.Type)) || 'artifact';
+      const value = (a && (a.value || a.Value)) || '';
+      const context = (a && (a.context || a.Context)) || '';
+      const row = el('div', null, 'artifact-row');
+      row.appendChild(el('span', type, 'tag'));
+      row.appendChild(el('span', value, 'artifact-value'));
+      if (context) {
+        const ctx = el('div', context, 'muted small');
+        row.appendChild(ctx);
+      }
+      artWrap.appendChild(row);
+    });
+    detailSection(box, 'Artifacts', artWrap);
+  }
+  if (ev.headers && Object.keys(ev.headers).length) {
+    detailSection(box, 'Headers', kvPre(ev.headers));
+  }
+  if (ev.extra && Object.keys(ev.extra).length) {
+    detailSection(box, 'Extra', kvPre(ev.extra));
+  }
+  if (ev.body) {
+    detailSection(box, 'Body', el('pre', ev.body));
+  }
+  if (ev.response) {
+    const resp = ev.response.length > 20000 ? ev.response.slice(0, 20000) + '\n...[truncated]' : ev.response;
+    detailSection(box, 'Response', el('pre', resp));
+  }
+
+  td.appendChild(box);
+  tr.appendChild(td);
+  return tr;
+}
+
+function appendEventRow(ev) {
+  const tr = el('tr', null, 'event-row');
+  tr.appendChild(timeCell(ev));
+  tr.appendChild(serviceCell(ev));
+  tr.appendChild(ipCell(ev));
+  tr.appendChild(protoMethodCell(ev));
+  tr.appendChild(pathCell(ev));
+  tr.appendChild(statusCell(ev));
+
+  const dtTd = el('td');
+  const btn = el('button', 'Details', 'secondary small-btn');
+  btn.type = 'button';
+  dtTd.appendChild(btn);
+  tr.appendChild(dtTd);
+
+  let expanded = false;
+  let detailRow = null;
+  const toggle = e => {
+    if (e) e.stopPropagation();
+    expanded = !expanded;
+    if (!detailRow) detailRow = buildDetailRow(ev);
+    if (expanded) {
+      if (tr.parentNode) tr.parentNode.insertBefore(detailRow, tr.nextSibling);
+    } else if (detailRow.parentNode) {
+      detailRow.parentNode.removeChild(detailRow);
+    }
+    btn.textContent = expanded ? 'Hide' : 'Details';
+  };
+  btn.addEventListener('click', toggle);
+  tr.addEventListener('click', toggle);
+  $('rows').appendChild(tr);
+}
+
+function appendEmptyRow() {
+  const tr = document.createElement('tr');
+  const td = el('td', 'No events', 'empty');
+  td.colSpan = 7;
+  tr.appendChild(td);
+  $('rows').appendChild(tr);
+}
+
+function renderEventsReplace(events) {
+  state.events = events;
+  $('rows').textContent = '';
+  if (!events.length) appendEmptyRow();
+  else events.forEach(appendEventRow);
+}
+
+function updateLoadMoreButton() {
+  const btn = $('load-more');
+  btn.classList.toggle('hidden', !(state.hasMore || state.loadingMore));
+  btn.disabled = state.loading || state.loadingMore || !state.hasMore;
+}
+
+function logParams(offset) {
+  const params = new URLSearchParams(state.baseParams);
+  params.set('limit', String(state.limit));
+  if (offset > 0) params.set('offset', String(offset));
+  if (state.aggregate) params.set('aggregate', '1');
+  return params;
+}
+
+async function loadFirstPage(isLive) {
+  const seq = ++state.querySeq;
+  state.loading = true;
+  state.loadingMore = false;
+  updateLoadMoreButton();
+  try {
+    const res = await fetch('/api/logs?' + logParams(0).toString(), { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (seq !== state.querySeq) return;
+    const events = Array.isArray(data.events) ? data.events : [];
+    state.events = events;
+    state.hasMore = events.length >= state.limit;
+    $('rows').textContent = '';
+    if (!events.length) appendEmptyRow();
+    else events.forEach(appendEventRow);
+    if (isLive) {
+      window.scrollTo(0, 0);
+      const wrap = document.querySelector('.table-wrap');
+      if (wrap) wrap.scrollTop = 0;
+    }
+    setStatus('Showing ' + state.events.length + ' events' + (state.hasMore ? ' (more available)' : '') + ' · updated ' + new Date().toLocaleTimeString());
+  } catch (err) {
+    if (seq === state.querySeq) setStatus('Error: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (seq === state.querySeq) {
+      state.loading = false;
+      updateLoadMoreButton();
+    }
+  }
+}
+
+async function loadMore() {
+  if (state.loading || state.loadingMore || !state.hasMore) return;
+  const seq = state.querySeq;
+  state.loadingMore = true;
+  updateLoadMoreButton();
+  try {
+    const res = await fetch('/api/logs?' + logParams(state.events.length).toString(), { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (seq !== state.querySeq) return;
+    const events = Array.isArray(data.events) ? data.events : [];
+    events.forEach(ev => {
+      state.events.push(ev);
+      appendEventRow(ev);
+    });
+    state.hasMore = events.length >= state.limit;
+    setStatus('Showing ' + state.events.length + ' events' + (state.hasMore ? ' (more available)' : '') + ' · updated ' + new Date().toLocaleTimeString());
+  } catch (err) {
+    if (seq === state.querySeq) setStatus('Error: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (seq === state.querySeq) {
+      state.loadingMore = false;
+      updateLoadMoreButton();
+    }
+  }
+}
+
+function mapEntries(obj) {
+  return Object.entries(obj || {}).map(([label, value]) => ({ label: label, value: Number(value) || 0 }));
+}
+
+function renderBars(container, entries, opts) {
+  opts = opts || {};
+  container.textContent = '';
+  const list = (entries || []).filter(item => item && item.label !== '' && item.value > 0);
+  if (!list.length) {
+    container.appendChild(el('div', 'No data', 'muted'));
     return;
   }
-  events.forEach(ev => {
-    const tr = document.createElement('tr');
-    tr.appendChild(make('td', ev.time ? new Date(ev.time * 1000).toLocaleString() : '', 'time'));
-    tr.appendChild(make('td', ev.service || '', 'svc svc-' + (ev.service || '')));
-    tr.appendChild(make('td', ev.remote_ip || '', 'mono'));
-    tr.appendChild(make('td', ev.protocol || '', 'mono'));
-    tr.appendChild(make('td', ev.method || '', 'mono'));
-    tr.appendChild(make('td', ev.path || '', 'path'));
-
-    const stTd = document.createElement('td');
-    if (ev.status) stTd.appendChild(make('span', ev.status, 'tag'));
-    tr.appendChild(stTd);
-
-    const dtTd = document.createElement('td');
-    dtTd.appendChild(detailsCell(ev));
-    tr.appendChild(dtTd);
-    tbody.appendChild(tr);
+  if (!opts.presorted) {
+    list.sort((a, b) => b.value - a.value || String(a.label).localeCompare(String(b.label)));
+  }
+  const max = list.reduce((m, item) => Math.max(m, item.value), 0) || 1;
+  list.forEach(item => {
+    const row = el('div', null, 'bar-row');
+    const labelWrap = el('div', null, 'bar-label');
+    if (item.onClick) {
+      const btn = el('button', item.label, 'link-btn');
+      btn.type = 'button';
+      btn.addEventListener('click', item.onClick);
+      labelWrap.appendChild(btn);
+    } else {
+      labelWrap.appendChild(el('span', item.label));
+    }
+    labelWrap.title = item.title || String(item.label);
+    const track = el('div', null, 'bar-track');
+    const fill = el('div', null, 'bar-fill');
+    fill.style.width = Math.max(2, Math.round((item.value / max) * 100)) + '%';
+    track.appendChild(fill);
+    row.appendChild(labelWrap);
+    row.appendChild(track);
+    row.appendChild(el('span', String(item.value), 'bar-count'));
+    container.appendChild(row);
   });
 }
 
-async function load() {
-  if (loading) return;
-  loading = true;
-  $('status').textContent = 'Loading…';
+function renderStats(data) {
+  $('stat-total').textContent = data.total !== undefined ? data.total : 0;
+  $('stat-services').textContent = Object.keys(data.by_service || {}).length;
+  $('stat-countries').textContent = Object.keys(data.by_country || {}).length;
+  $('stat-artifacts').textContent = Object.keys(data.artifact_types || {}).length;
+  renderBars($('chart-service'), mapEntries(data.by_service));
+  renderBars($('chart-country'), mapEntries(data.by_country));
+  renderBars($('chart-day'), mapEntries(data.by_day).sort((a, b) => a.label.localeCompare(b.label)), { presorted: true });
+  renderBars($('chart-artifact'), mapEntries(data.artifact_types));
+  const ips = (data.top_ips || []).map(item => ({
+    label: item.ip,
+    value: Number(item.count) || 0,
+    onClick: () => openDossier(item.ip)
+  }));
+  renderBars($('chart-ips'), ips, { presorted: true });
+}
+
+function renderStatsError(message) {
+  ['stat-total', 'stat-services', 'stat-countries', 'stat-artifacts'].forEach(id => { $(id).textContent = '—'; });
+  ['chart-service', 'chart-country', 'chart-day', 'chart-artifact', 'chart-ips'].forEach(id => {
+    const box = $(id);
+    box.textContent = '';
+    box.appendChild(el('div', 'Error: ' + message, 'muted'));
+  });
+}
+
+async function loadStats(seq) {
   try {
-    const params = new URLSearchParams();
-    params.set('service', $('f-service').value);
-    const from = toUnix($('f-from').value);
-    const to = toUnix($('f-to').value);
-    if (from) params.set('from', from);
-    if (to) params.set('to', to);
-    if ($('f-ip').value.trim()) params.set('ip', $('f-ip').value.trim());
-    if ($('f-q').value.trim()) params.set('q', $('f-q').value.trim());
-    params.set('limit', $('f-limit').value);
-    const res = await fetch('/api/logs?' + params.toString(), { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch('/api/stats?' + state.baseParams.toString(), { credentials: 'same-origin', cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    render(data.events || []);
-    $('status').textContent = 'Showing ' + (data.count ?? (data.events || []).length) + ' events · updated ' + new Date().toLocaleTimeString();
+    if (seq !== state.querySeq) return;
+    renderStats(data);
   } catch (err) {
-    $('status').textContent = 'Error: ' + err.message;
-  } finally {
-    loading = false;
+    if (seq === state.querySeq) renderStatsError(err && err.message ? err.message : String(err));
   }
 }
 
-function debounce(fn, ms) {
-  let t;
-  return () => { clearTimeout(t); t = setTimeout(fn, ms); };
+function stopLiveTimer() {
+  if (state.liveTimer) {
+    clearInterval(state.liveTimer);
+    state.liveTimer = null;
+  }
 }
 
-$('refresh').addEventListener('click', load);
-['f-service', 'f-from', 'f-to', 'f-limit'].forEach(id => $(id).addEventListener('change', load));
-['f-ip', 'f-q'].forEach(id => $(id).addEventListener('input', debounce(load, 350)));
-$('clear').addEventListener('click', () => {
+function startLiveTimer() {
+  stopLiveTimer();
+  state.liveTimer = setInterval(() => {
+    if (!$('f-live').checked) {
+      stopLiveTimer();
+      return;
+    }
+    if (state.loading || state.loadingMore) return;
+    loadFirstPage(true);
+    loadStats(state.querySeq);
+  }, 5000);
+}
+
+function applyFilters() {
+  state.baseParams = buildFilterParams();
+  state.limit = parseInt($('f-limit').value, 10) || 500;
+  state.aggregate = $('f-aggregate').checked;
+  state.events = [];
+  state.hasMore = false;
+  $('rows').textContent = '';
+  updateLoadMoreButton();
+  setStatus('Loading…');
+  updateExportLinks();
+  loadFirstPage(false);
+  loadStats(state.querySeq);
+}
+
+function resetFilters() {
+  ['f-from', 'f-to', 'f-ip', 'f-country', 'f-ua', 'f-method', 'f-status', 'f-artifact', 'f-extra', 'f-q'].forEach(id => { $(id).value = ''; });
   $('f-service').value = 'all';
-  $('f-from').value = '';
-  $('f-to').value = '';
-  $('f-ip').value = '';
-  $('f-q').value = '';
   $('f-limit').value = '500';
-  load();
+  $('f-aggregate').checked = false;
+  $('f-live').checked = false;
+  $('live-indicator').classList.add('hidden');
+  stopLiveTimer();
+  applyFilters();
+}
+
+async function loadMeta() {
+  try {
+    const res = await fetch('/api/meta', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const sel = $('f-service');
+    const current = sel.value || 'all';
+    sel.textContent = '';
+    const all = document.createElement('option');
+    all.value = 'all';
+    all.textContent = 'All services';
+    sel.appendChild(all);
+    (data.services || []).forEach(svc => {
+      const opt = document.createElement('option');
+      opt.value = svc;
+      opt.textContent = svc;
+      sel.appendChild(opt);
+    });
+    const exists = Array.from(sel.options).some(o => o.value === current);
+    sel.value = exists ? current : 'all';
+  } catch (err) {
+    // Keep the default "all" option when metadata cannot be loaded.
+  }
+}
+
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text).catch(() => legacyCopy(text));
+  }
+  return legacyCopy(text);
+}
+
+function legacyCopy(text) {
+  return new Promise((resolve, reject) => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) resolve(); else reject(new Error('copy failed'));
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+function makeCopyButton(text) {
+  const btn = el('button', 'Copy', 'secondary small-btn copy-btn');
+  btn.type = 'button';
+  btn.addEventListener('click', () => {
+    copyText(String(text)).then(() => {
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    }).catch(() => {
+      btn.textContent = 'Failed';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    });
+  });
+  return btn;
+}
+
+function dossierSummaryGrid(d) {
+  const grid = el('div', null, 'dossier-summary');
+  const items = [
+    ['IP', d.ip || '—'],
+    ['Country', d.country || '—'],
+    ['ASN', d.asn || '—'],
+    ['AS org', d.as_org || '—'],
+    ['Total events', d.total !== undefined ? d.total : 0],
+    ['First seen', d.first_seen ? fmtLocal(d.first_seen) : '—', d.first_seen ? 'UTC ' + fmtUTC(d.first_seen) : ''],
+    ['Last seen', d.last_seen ? fmtLocal(d.last_seen) : '—', d.last_seen ? 'UTC ' + fmtUTC(d.last_seen) : '']
+  ];
+  items.forEach(([label, value, title]) => {
+    const card = el('div', null, 'card');
+    card.appendChild(el('div', label, 'card-label'));
+    const val = el('div', value, 'card-value');
+    if (title) val.title = title;
+    card.appendChild(val);
+    grid.appendChild(card);
+  });
+  return grid;
+}
+
+function renderDossier(d) {
+  const body = $('dossier-body');
+  body.textContent = '';
+  body.appendChild(dossierSummaryGrid(d));
+
+  const sections = el('div');
+  const svcSection = el('div', null, 'dossier-section');
+  svcSection.appendChild(el('h3', 'Per-service counts'));
+  const svcBody = document.createElement('div');
+  renderBars(svcBody, mapEntries(d.by_service));
+  svcSection.appendChild(svcBody);
+  sections.appendChild(svcSection);
+
+  const userSection = el('div', null, 'dossier-section');
+  userSection.appendChild(el('h3', 'Usernames'));
+  const users = Object.entries(d.usernames || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (!users.length) {
+    userSection.appendChild(el('div', 'None recorded', 'muted'));
+  } else {
+    const tags = document.createElement('div');
+    users.forEach(([name, count]) => {
+      tags.appendChild(el('span', name + ' ×' + count, 'tag'));
+    });
+    userSection.appendChild(tags);
+  }
+  sections.appendChild(userSection);
+
+  const artSection = el('div', null, 'dossier-section');
+  artSection.appendChild(el('h3', 'Unique artifacts (' + ((d.artifacts || []).length) + ')'));
+  if (!d.artifacts || !d.artifacts.length) {
+    artSection.appendChild(el('div', 'No artifacts', 'muted'));
+  } else {
+    d.artifacts.forEach(a => {
+      const type = (a && (a.type || a.Type)) || 'artifact';
+      const value = (a && (a.value || a.Value)) || '';
+      const context = (a && (a.context || a.Context)) || '';
+      const row = el('div', null, 'artifact-row');
+      row.appendChild(el('span', type, 'tag'));
+      row.appendChild(el('span', value, 'artifact-value'));
+      row.appendChild(makeCopyButton(value));
+      if (context) {
+        const ctx = el('div', context, 'muted small');
+        row.appendChild(ctx);
+      }
+      artSection.appendChild(row);
+    });
+  }
+  sections.appendChild(artSection);
+
+  const recentSection = el('div', null, 'dossier-section');
+  const recent = d.recent || [];
+  recentSection.appendChild(el('h3', 'Recent events (' + recent.length + ')'));
+  if (!recent.length) {
+    recentSection.appendChild(el('div', 'No recent events', 'muted'));
+  } else {
+    recent.forEach(ev => {
+      const row = el('div', null, 'recent-event');
+      row.appendChild(el('span', fmtLocal(ev.time)));
+      row.appendChild(el('span', ev.service || '', 'mono'));
+      const pathText = [ev.method, ev.path].filter(Boolean).join(' ') || (ev.body || '');
+      const path = el('span', pathText, 'path mono');
+      if (ev.body && pathText !== ev.body) path.title = ev.body;
+      row.appendChild(path);
+      row.appendChild(el('span', ev.status || '', 'muted'));
+      recentSection.appendChild(row);
+    });
+  }
+  sections.appendChild(recentSection);
+  body.appendChild(sections);
+}
+
+function closeDossier() {
+  state.dossierSeq++;
+  $('dossier-overlay').classList.add('hidden');
+  $('dossier-body').textContent = '';
+}
+
+async function openDossier(ip) {
+  ip = String(ip || '').trim();
+  if (!ip) {
+    setStatus('Enter an IP to open its dossier.');
+    return;
+  }
+  const seq = ++state.dossierSeq;
+  $('dossier-title').textContent = 'IP dossier · ' + ip;
+  const body = $('dossier-body');
+  body.textContent = '';
+  body.appendChild(el('div', 'Loading…', 'muted'));
+  $('dossier-overlay').classList.remove('hidden');
+  try {
+    const res = await fetch('/api/ip?ip=' + encodeURIComponent(ip), { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (seq !== state.dossierSeq) return;
+    renderDossier(data);
+  } catch (err) {
+    if (seq !== state.dossierSeq) return;
+    body.textContent = '';
+    body.appendChild(el('div', 'Error: ' + (err && err.message ? err.message : String(err)), 'muted'));
+  }
+}
+
+['f-service', 'f-from', 'f-to', 'f-ip', 'f-country', 'f-ua', 'f-method', 'f-status', 'f-artifact', 'f-extra', 'f-q'].forEach(id => {
+  $(id).addEventListener('input', updateExportLinks);
+  $(id).addEventListener('change', updateExportLinks);
 });
-$('auto').addEventListener('change', () => {
-  if (timer) { clearInterval(timer); timer = null; }
-  if ($('auto').checked) timer = setInterval(() => { if (!$('auto').checked) return; load(); }, 10000);
+$('apply').addEventListener('click', applyFilters);
+$('reset').addEventListener('click', resetFilters);
+$('load-more').addEventListener('click', loadMore);
+$('dossier-btn').addEventListener('click', () => {
+  openDossier($('f-ip').value.trim());
 });
-load();
+$('dossier-close').addEventListener('click', closeDossier);
+$('dossier-overlay').addEventListener('click', e => {
+  if (e.target === $('dossier-overlay')) closeDossier();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('dossier-overlay').classList.contains('hidden')) closeDossier();
+});
+$('f-live').addEventListener('change', () => {
+  if ($('f-live').checked) {
+    $('live-indicator').classList.remove('hidden');
+    startLiveTimer();
+  } else {
+    $('live-indicator').classList.add('hidden');
+    stopLiveTimer();
+  }
+});
+
+updateExportLinks();
+loadMeta();
+applyFilters();
 </script>
 </body>
 </html>

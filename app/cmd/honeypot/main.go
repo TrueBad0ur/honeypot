@@ -13,10 +13,10 @@ import (
 	"github.com/integrii/flaggy"
 
 	"ssh-honeypot/internal/config"
+	"ssh-honeypot/internal/geoip"
 	"ssh-honeypot/internal/servicelog"
 	"ssh-honeypot/internal/services"
 	"ssh-honeypot/internal/sshserver"
-	"ssh-honeypot/internal/store"
 	"ssh-honeypot/internal/viewer"
 )
 
@@ -27,20 +27,27 @@ func main() {
 	flaggy.IP(&cfg.Host, "i", "interface", "IP address for the interface to listen on")
 	flaggy.String(&cfg.KeyPath, "k", "key", "Path to private key for SSH server (generated if missing)")
 	flaggy.String(&cfg.Fingerprint, "f", "fingerprint", "SSH Fingerprint, excluding the SSH-2.0- prefix")
-	flaggy.String(&cfg.DBPath, "d", "db", "Path to SQLite database")
 	flaggy.String(&cfg.LogsDir, "", "logs-dir", "Directory for per-service JSONL logs")
+	flaggy.String(&cfg.GeoIPDir, "", "geoip-dir", "Directory with DB-IP Lite country/ASN CSV(.gz) files")
 	flaggy.String(&cfg.CertDir, "", "cert-dir", "Directory for self-signed TLS certificates")
 	flaggy.UInt(&cfg.OllamaPort, "", "ollama-port", "Ollama API honeypot port (0 disables)")
 	flaggy.UInt(&cfg.DockerPort, "", "docker-port", "Docker API honeypot port (0 disables)")
 	flaggy.UInt(&cfg.JenkinsPort, "", "jenkins-port", "Jenkins honeypot port (0 disables)")
 	flaggy.UInt(&cfg.KubeAPIPort, "", "kube-api-port", "Kubernetes API honeypot port (0 disables)")
-	flaggy.UInt(&cfg.KubeletPort, "", "kubelet-port", "Kubelet honeypot port (0 disables)")
+	flaggy.UInt(&cfg.KubeletPort, "", "kubelet-port", "Kubernetes kubelet HTTPS honeypot port (0 disables)")
+	flaggy.UInt(&cfg.KubeletROPort, "", "kubelet-ro-port", "Kubelet read-only HTTP honeypot port (0 disables)")
+	flaggy.UInt(&cfg.EtcdPort, "", "etcd-port", "etcd API honeypot port (0 disables)")
+	flaggy.UInt(&cfg.ComfyUIPort, "", "comfyui-port", "ComfyUI honeypot port (0 disables)")
+	flaggy.UInt(&cfg.JupyterPort, "", "jupyter-port", "Jupyter honeypot port (0 disables)")
+	flaggy.UInt(&cfg.LiteLLMPort, "", "litellm-port", "LiteLLM honeypot port (0 disables)")
+	flaggy.UInt(&cfg.MemcachedPort, "", "memcached-port", "Memcached honeypot port (0 disables)")
+	flaggy.UInt(&cfg.TelnetPort, "", "telnet-port", "Telnet honeypot port (0 disables)")
 	flaggy.UInt(&cfg.ViewerPort, "", "viewer-port", "HTTPS log viewer port (0 disables)")
 	flaggy.String(&cfg.ViewerUser, "", "viewer-user", "HTTPS log viewer basic auth user")
 	flaggy.String(&cfg.ViewerPass, "", "viewer-pass", "HTTPS log viewer basic auth password (or VIEWER_PASSWORD)")
 
 	fakeShellSubcommand := flaggy.NewSubcommand("fakeshell")
-	fakeShellSubcommand.String(&cfg.Hostname, "H", "hostname", "Hostname for fake shell prompt")
+	fakeShellSubcommand.String(&cfg.Hostname, "H", "hostname", "Override hostname for fake shell (default: per-persona)")
 	fakeShellSubcommand.Bool(&cfg.LogCommands, "C", "logcmd", "Log user commands within the fake shell?")
 	warnSubcommand := flaggy.NewSubcommand("warn")
 	warnSubcommand.String(&cfg.WarnMessage, "m", "message", "Warning message to be sent after authentication")
@@ -63,18 +70,18 @@ func main() {
 		log.Fatalln("Viewer password is required: set VIEWER_PASSWORD or --viewer-pass")
 	}
 
-	st, err := store.Open(cfg.DBPath)
-	if err != nil {
-		log.Fatalln("Database connection failed:", err)
-	}
-	defer st.Close()
-
 	svcLog, err := servicelog.Open(cfg.LogsDir)
 	if err != nil {
 		log.Fatalln("Service log init failed:", err)
 	}
+	if geoDB, err := geoip.Load(cfg.GeoIPDir); err != nil {
+		log.Println("GeoIP load failed:", err)
+	} else if geoDB != nil {
+		svcLog.SetGeo(geoDB)
+		log.Println("Loaded GeoIP/ASN database from", cfg.GeoIPDir)
+	}
 
-	srv, err := sshserver.New(cfg, st, svcLog)
+	srv, err := sshserver.New(cfg, svcLog)
 	if err != nil {
 		log.Fatalln("SSH server init failed:", err)
 	}
@@ -107,9 +114,6 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	go st.RunMaintenance(ctx)
-	log.Println("Started DB maintenance (backup every 15 MB, WAL checkpoint every 5 min)")
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()

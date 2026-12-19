@@ -48,7 +48,7 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodGet && p == "/apis":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"kind":"APIGroupList","apiVersion":"v1","groups":[{"name":"apps","versions":[{"groupVersion":"apps/v1","version":"v1"}],"preferredVersion":{"groupVersion":"apps/v1","version":"v1"}},{"name":"batch","versions":[{"groupVersion":"batch/v1","version":"v1"}],"preferredVersion":{"groupVersion":"batch/v1","version":"v1"}},{"name":"rbac.authorization.k8s.io","versions":[{"groupVersion":"rbac.authorization.k8s.io/v1","version":"v1"}],"preferredVersion":{"groupVersion":"rbac.authorization.k8s.io/v1","version":"v1"}},{"name":"networking.k8s.io","versions":[{"groupVersion":"networking.k8s.io/v1","version":"v1"}],"preferredVersion":{"groupVersion":"networking.k8s.io/v1","version":"v1"}}]}`, nil)
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/apis/") && len(strings.Split(strings.Trim(p, "/"), "/")) == 3:
-			group := strings.TrimPrefix(p, "/apis/")
+			group := jsonSafe(strings.TrimPrefix(p, "/apis/"))
 			resp := fmt.Sprintf(`{"kind":"APIResourceList","apiVersion":"v1","groupVersion":%q,"resources":[{"name":"deployments","namespaced":true,"kind":"Deployment","verbs":["get","list","create","update","patch","delete","watch"]},{"name":"jobs","namespaced":true,"kind":"Job","verbs":["get","list","create","update","patch","delete","watch"]},{"name":"clusterroles","namespaced":false,"kind":"ClusterRole","verbs":["get","list","create","update","patch","delete","watch"]},{"name":"clusterrolebindings","namespaced":false,"kind":"ClusterRoleBinding","verbs":["get","list","create","update","patch","delete","watch"]}]}`, group)
 			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
 		case r.Method == http.MethodGet && p == "/openapi/v2":
@@ -66,7 +66,7 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodGet && (p == "/api/v1/secrets" || strings.HasSuffix(p, "/secrets")):
 			respond(w, r, l, body, 200, jsonContentType(r), kubeSecretsJSON, nil)
 		case r.Method == http.MethodGet && strings.Contains(p, "/secrets/"):
-			name := p[strings.LastIndex(p, "/secrets/")+len("/secrets/"):]
+			name := jsonSafe(p[strings.LastIndex(p, "/secrets/")+len("/secrets/"):])
 			resp := fmt.Sprintf(`{"kind":"Secret","apiVersion":"v1","metadata":{"name":%q,"namespace":"prod"},"type":"Opaque","data":{"username":"YWRtaW4=","password":"c3VwZXJzZWNyZXRwYXNz","token":"ZXlKc2ltdWxhdGVkLnRva2Vu"}}`, name)
 			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
 		case r.Method == http.MethodGet && (p == "/api/v1/nodes" || strings.HasSuffix(p, "/nodes")):
@@ -117,7 +117,15 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 }
 
 func KubeletHandler(log *servicelog.Log) http.Handler {
-	l := &requestLogger{log: log, service: "kubernetes", protocol: "https"}
+	return kubeletHandler(log, "https")
+}
+
+func KubeletROHandler(log *servicelog.Log) http.Handler {
+	return kubeletHandler(log, "http")
+}
+
+func kubeletHandler(log *servicelog.Log, protocol string) http.Handler {
+	l := &requestLogger{log: log, service: "kubernetes", protocol: protocol}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := readBody(r)
 		p := r.URL.Path

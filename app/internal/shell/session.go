@@ -1,0 +1,339 @@
+package shell
+
+import (
+	"path"
+	"sort"
+	"strings"
+)
+
+const maxVirtualFile = 256 << 10
+
+// Session keeps per-connection shell state: current directory, env and an
+// in-memory virtual filesystem written by attacker commands.
+type Session struct {
+	Username string
+	Hostname string
+	Persona  Persona
+	Cwd      string
+	Home     string
+	Env      map[string]string
+	Files    map[string]string
+	Dirs     map[string]bool
+	LastExit int
+}
+
+func NewSession(username, hostname string, p Persona) *Session {
+	if username == "" {
+		username = "root"
+	}
+	home := homeDir(username)
+	if hostname == "" {
+		hostname = p.Hostname
+	}
+	s := &Session{
+		Username: username,
+		Hostname: hostname,
+		Persona:  p,
+		Cwd:      home,
+		Home:     home,
+		Files:    map[string]string{},
+		Dirs:     map[string]bool{},
+		Env: map[string]string{
+			"USER":     username,
+			"LOGNAME":  username,
+			"HOME":     home,
+			"PWD":      home,
+			"HOSTNAME": hostname,
+			"SHELL":    "/bin/bash",
+			"PATH":     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+			"LANG":     "C.UTF-8",
+		},
+	}
+	return s
+}
+
+// Emulate runs a command line against this session state.
+func (s *Session) Emulate(line string) string {
+	return s.emulateDepth(line, 0)
+}
+
+// PromptPath returns cwd collapsed with ~ for the shell prompt.
+func (s *Session) PromptPath() string {
+	if s.Cwd == s.Home {
+		return "~"
+	}
+	if strings.HasPrefix(s.Cwd, s.Home+"/") {
+		return "~" + strings.TrimPrefix(s.Cwd, s.Home)
+	}
+	return s.Cwd
+}
+
+// ResolvePath expands ~, $HOME and relative paths against cwd.
+func (s *Session) ResolvePath(p string) string {
+	p = strings.TrimSpace(p)
+	p = s.expandVars(p)
+	if p == "" {
+		return s.Cwd
+	}
+	if p == "~" {
+		return s.Home
+	}
+	if strings.HasPrefix(p, "~/") {
+		return path.Clean(s.Home + "/" + strings.TrimPrefix(p, "~/"))
+	}
+	if !strings.HasPrefix(p, "/") {
+		return path.Clean(path.Join(s.Cwd, p))
+	}
+	return path.Clean(p)
+}
+
+func (s *Session) WriteFile(p, content string, appendData bool) {
+	abs := s.ResolvePath(p)
+	if abs == "/dev/null" {
+		return
+	}
+	if appendData {
+		content = s.Files[abs] + content
+	}
+	if len(content) > maxVirtualFile {
+		content = content[:maxVirtualFile]
+	}
+	s.Files[abs] = content
+}
+
+func (s *Session) ReadFile(p string) (string, bool) {
+	v, ok := s.Files[s.ResolvePath(p)]
+	return v, ok
+}
+
+// CustomDirEntries lists virtual files/dirs directly under dir.
+func (s *Session) CustomDirEntries(dir string) []string {
+	names := map[string]bool{}
+	dir = path.Clean(dir)
+	for f := range s.Files {
+		if path.Dir(f) == dir {
+			names[path.Base(f)] = true
+		}
+	}
+	for d := range s.Dirs {
+		if path.Dir(d) == dir {
+			names[path.Base(d)] = true
+		}
+	}
+	out := make([]string, 0, len(names))
+	for n := range names {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Session) expandVars(input string) string {
+	var b strings.Builder
+	inSingle, inDouble := false, false
+	for i := 0; i < len(input); i++ {
+		c := input[i]
+		if c == '\\' && !inSingle && i+1 < len(input) {
+			b.WriteByte(c)
+			i++
+			b.WriteByte(input[i])
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			b.WriteByte(c)
+			continue
+		}
+		if c == '$' && !inSingle {
+			if i+1 < len(input) && input[i+1] == '?' {
+				b.WriteString(itoa(s.LastExit))
+				i++
+				continue
+			}
+			name := ""
+			if i+1 < len(input) && input[i+1] == '{' {
+				end := strings.IndexByte(input[i+2:], '}')
+				if end >= 0 {
+					name = input[i+2 : i+2+end]
+					i = i + 2 + end
+				}
+			} else {
+				j := i + 1
+				for j < len(input) && (input[j] == '_' || input[j] >= 'a' && input[j] <= 'z' || input[j] >= 'A' && input[j] <= 'Z' || input[j] >= '0' && input[j] <= '9') {
+					j++
+				}
+				if j > i+1 {
+					name = input[i+1 : j]
+					i = j - 1
+				}
+			}
+			if name != "" {
+				b.WriteString(s.Env[name])
+				continue
+			}
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+func personaIP(p Persona) string {
+	if p.IP != "" {
+		return p.IP
+	}
+	return "10.0.0.5"
+}
+
+func sortedEnvKeys(env map[string]string) []string {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func envOutput(s *Session) string {
+	var b strings.Builder
+	for _, k := range sortedEnvKeys(s.Env) {
+		b.WriteString(k + "=" + s.Env[k] + "\n")
+	}
+	return b.String()
+}
+
+// shellTest evaluates the common bot idioms [ -f file ], [ -d dir ], [ -e path ], !.
+func shellTest(args []string, s *Session) bool {
+	if len(args) == 0 {
+		return false
+	}
+	negate := false
+	if args[0] == "!" {
+		negate = true
+		args = args[1:]
+	}
+	res := false
+	if len(args) == 0 {
+		res = false
+	} else if len(args) == 1 {
+		res = args[0] != ""
+	} else {
+		target := args[len(args)-1]
+		abs := s.ResolvePath(target)
+		switch args[0] {
+		case "-f":
+			_, res = s.Files[abs]
+			if !res {
+				_, res = catFile(abs, s)
+			}
+		case "-d":
+			res = s.Dirs[abs] || abs == "/" || abs == "/tmp" || abs == "/etc" || abs == "/root" || abs == s.Home || abs == "/usr/bin"
+		case "-e", "-r", "-x", "-s", "-L", "-h":
+			_, isFile := s.Files[abs]
+			res = isFile || s.Dirs[abs] || abs == "/" || abs == "/tmp" || abs == "/etc" || abs == "/root" || abs == s.Home
+			if !res {
+				_, res = catFile(abs, s)
+			}
+		case "-z":
+			res = target == ""
+		case "-n":
+			res = target != ""
+		default:
+			res = false
+		}
+	}
+	if negate {
+		return !res
+	}
+	return res
+}
+
+type logicalPart struct {
+	op  string // preceding operator: "", ";", "&&", "||"
+	cmd string
+}
+
+// splitLogical splits a shell line by ";", "&&" and "||" outside quotes while
+// preserving the operator that precedes each part.
+func splitLogical(s string) []logicalPart {
+	var result []logicalPart
+	var current strings.Builder
+	op := ""
+	emit := func(nextOp string) {
+		result = append(result, logicalPart{op: op, cmd: current.String()})
+		current.Reset()
+		op = nextOp
+	}
+	inSingle, inDouble := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+			current.WriteByte(c)
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+			current.WriteByte(c)
+		case '\\':
+			current.WriteByte(c)
+			if i+1 < len(s) {
+				i++
+				current.WriteByte(s[i])
+			}
+		case ';':
+			if !inSingle && !inDouble {
+				emit(";")
+			} else {
+				current.WriteByte(c)
+			}
+		case '&':
+			if !inSingle && !inDouble && i+1 < len(s) && s[i+1] == '&' {
+				i++
+				emit("&&")
+			} else {
+				current.WriteByte(c)
+			}
+		case '|':
+			if !inSingle && !inDouble && i+1 < len(s) && s[i+1] == '|' {
+				i++
+				emit("||")
+			} else {
+				current.WriteByte(c)
+			}
+		default:
+			current.WriteByte(c)
+		}
+	}
+	emit(";")
+	return result
+}

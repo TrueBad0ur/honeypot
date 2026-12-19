@@ -6,16 +6,23 @@ services:
     restart: unless-stopped
     ports:
       - "22:2222"
-      - "11434:11434"
-      - "2375:2375"
-      - "8080:8080"
-      - "6443:6443"
-      - "10250:10250"
+      - "23:23"
       - "5:8443"
+      - "2375:2375"
+      - "2379:2379"
+      - "4000:4000"
+      - "6443:6443"
+      - "8080:8080"
+      - "8188:8188"
+      - "8888:8888"
+      - "10250:10250"
+      - "10255:10255"
+      - "11211:11211"
+      - "11434:11434"
     volumes:
-      - ./app/db:/project/db
       - ./app/keys:/project/keys
       - ./app/logs:/project/logs
+      - ./app/geoip:/project/geoip
     environment:
       VIEWER_USER: ${VIEWER_USER:-admin}
       VIEWER_PASSWORD: ${VIEWER_PASSWORD:?set VIEWER_PASSWORD in .env}

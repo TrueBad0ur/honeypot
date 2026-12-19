@@ -1,51 +1,67 @@
 # SSH Honeypot
 
-Multi-service honeypot: fake SSH shell plus emulated **Ollama**, **Docker Engine API**, **Jenkins** and **Kubernetes (API + kubelet)** services, with per-service JSONL logs and a built-in HTTPS log viewer.
+Multi-service honeypot: fake SSH shell plus emulated **Ollama**, **Docker Engine API**, **Jenkins**, **Kubernetes (API + kubelet)**, **etcd**, **ComfyUI**, **Jupyter**, **LiteLLM**, **Memcached** and **Telnet** services, with per-service JSONL logs, optional GeoIP/ASN enrichment and a built-in HTTPS log viewer.
 
-All services emulate plausible responses and record attacker requests. Nothing submitted by an attacker is executed, downloaded or written outside the honeypot's own log files.
+All services emulate plausible responses and record attacker requests. Nothing submitted by an attacker is executed, downloaded or written outside the honeypot's own state/log files.
 
 ## Services and ports
 
-| Service | Host port (compose) | Container port | Emulated endpoints |
+| Service | Host port (compose) | Container port | Emulated surface |
 | --- | --- | --- | --- |
-| SSH | 22 | 2222 | Fake shell with personas; captures password, public key and keyboard-interactive auth |
-| Ollama API | 11434 | 11434 | `/api/tags`, `/api/version`, `/api/ps`, `/api/generate`, `/api/chat`, `/api/pull`, `/api/create`, `/api/push`, `/api/show`, `/api/blobs/{digest}`, `/v1/models`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings`, `/api/embed` |
-| Docker Engine API | 2375 | 2375 | `/_ping`, `/version`, `/info`, `/system/df`, `/containers/{json,create,start,stop,logs,stats,top,exec,archive}`, `/images/{json,create,search}`, `/build`, `/networks`, `/volumes`, `/secrets`, `/swarm`, `/auth` |
-| Jenkins | 8080 | 8080 | `/`, `/login`, `/j_spring_security_check`, `GET/POST /script`, `POST /scriptText`, `/crumbIssuer/api/json`, `/api/json`, `/computer/api/json`, `/queue/api/json`, `/pluginManager/api/json`, `/job/*`, `/user/*`; URL-encoded `script=` decoded before logging |
-| Kubernetes API | 6443 | 6443 | HTTPS self-signed: `/version`, `/api`, `/apis`, `/apis/{group}/{version}`, `/openapi/*`, `/api/v1/{pods,secrets,namespaces,nodes,serviceaccounts,configmaps}`, serviceaccount token requests, RBAC/deployments, `POST/PUT/PATCH/DELETE` |
-| Kubelet | 10250 | 10250 | HTTPS self-signed: `/pods`, `/runningpods/`, `/configz`, `/metrics`, `/metrics/{probes,cadvisor}`, `/stats/*`, `/healthz`, `/exec/{ns}/{pod}/{container}?command=...`, legacy `/run/{ns}/{pod}/{container}` (form `cmd=`), `/containerLogs/...` |
+| SSH | 22 | 2222 | Fake shell with stateful per-session virtual FS, personas, SCP/SFTP upload capture, HASSH/banner sniffing |
+| Telnet | 23 | 23 | Login prompt, credential capture, fake shell (reuses emulator) |
+| Ollama API | 11434 | 11434 | `/api/tags`, `/api/version`, `/api/ps`, `/api/generate`, `/api/chat`, `/api/pull`, `/api/create`, `/api/push`, `/api/show`, `/api/blobs/{digest}`, `/api/embed`, `/v1/models`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings` |
+| Docker Engine API | 2375 | 2375 | `/_ping`, `/version`, `/info`, `/system/df`, `/containers/*`, `/images/*`, `/build`, `/networks`, `/volumes`, `/secrets`, `/swarm`, `/auth` |
+| Jenkins | 8080 | 8080 | `/`, `/login`, `/j_spring_security_check`, `GET/POST /script`, `/scriptText`, `/crumbIssuer/api/json`, `/api/json`, `/computer/api/json`, `/queue/api/json`, `/pluginManager/api/json`, `/job/*`, `/user/*`; URL-encoded `script=` decoded before logging |
+| Kubernetes API | 6443 | 6443 | HTTPS self-signed: `/version`, `/api`, `/apis`, `/apis/{group}/{version}`, `/openapi/*`, `/api/v1/*`, serviceaccounts/token, RBAC/deployments, write verbs |
+| Kubelet HTTPS | 10250 | 10250 | HTTPS self-signed: `/pods`, `/runningpods/`, `/configz`, `/metrics*`, `/stats/*`, `/healthz`, `/exec/*`, legacy `/run/*`, `/containerLogs/*` |
+| Kubelet read-only | 10255 | 10255 | Plain HTTP kubelet emulation (`/pods`, `/spec/`, `/configz`, `/metrics`, `/run/*`) |
+| etcd | 2379 | 2379 | `/version`, `/health`, `/metrics`, `/v2/keys/*`, `/v3/kv/*`, `/v3/maintenance/status` |
+| ComfyUI | 8188 | 8188 | `/system_stats`, `/queue`, `/prompt`, `/history`, `/object_info`, `/models`, `/view`, `/upload/image` |
+| Jupyter | 8888 | 8888 | `/login`, `/api`, `/api/kernels*`, `/api/sessions`, `/api/contents*`, `/tree`, `/metrics` |
+| LiteLLM | 4000 | 4000 | `/health*`, `/models`, `/v1/models`, `/model/info`, `/key/info`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings`, `/v1/responses` |
+| Memcached | 11211 | 11211 | Text protocol: `stats`, `version`, `get/gets`, `set/add/replace/append/prepend/cas`, `delete`, `flush_all` |
 | Log viewer | 5 | 8443 | HTTPS self-signed, HTTP Basic Auth (`VIEWER_USER` / `VIEWER_PASSWORD`) |
 
-SSH, Ollama, Docker and Jenkins listen on plain TCP/HTTP; Kubernetes API and kubelet use self-signed TLS so TLS-aware scanners get a valid handshake. Ports can be changed or disabled (`0`) with `--ollama-port`, `--docker-port`, `--jenkins-port`, `--kube-api-port`, `--kubelet-port`, `--viewer-port`.
+Ports can be changed or disabled (`0`) with the corresponding `--<service>-port` flag.
 
 ## Data layout
 
 Host paths when running with Docker (mounted into `/project`):
 
-- `app/db/` — SQLite database `honeypot.db` (+ `-wal`, `-shm`) with tables `Login`, `Session`, `Command`, `Artifact`; automatic consistent backups `honeypot-db-<unixts>.db` via `VACUUM INTO`, last 10 kept (triggered every 15 MB growth).
-- `app/keys/` — SSH host key `id_rsa` (Ed25519, generated on first start if missing), `viewer.crt`/`viewer.key` and `kubernetes.crt`/`kubernetes.key` self-signed TLS certificates.
-- `app/logs/` — one JSONL file per service:
-  - `ssh.jsonl` — auth attempts and fake-shell commands
-  - `ollama.jsonl` — Ollama API requests
-  - `docker.jsonl` — Docker API requests
-  - `jenkins.jsonl` — Jenkins requests
-  - `kubernetes.jsonl` — Kubernetes API and kubelet requests
+- `app/keys/` — SSH host key `id_rsa` (Ed25519, generated on first start if missing), `viewer.crt`/`viewer.key` and `kubernetes.crt`/`kubernetes.key`.
+- `app/logs/` — append-only daily files, one per service: `app/logs/YYYY-MM-DD/<service>.jsonl` (`ssh`, `telnet`, `ollama`, `docker`, `jenkins`, `kubernetes`, `etcd`, `comfyui`, `jupyter`, `litellm`, `memcached`, `viewer`).
+  - Files are **never rotated or deleted**, so no collected events are lost. Disk usage is tracked externally.
+- `app/geoip/` — optional DB-IP Lite CSV(.gz) files (`*country*.csv.gz`, `*asn*.csv.gz`, free CC BY 4.0 data from db-ip.com). When present, every event is enriched with `country`, `asn` and `as_org` at write time.
 
-Every JSONL file rotates at 16 MB, keeping 3 backups. Each line is one JSON event: `time`, `service`, `remote_ip` (IP only, no client source port), `protocol`, `method`, `path`, `status`, `headers` (User-Agent, Authorization, Content-Type, Host, X-Forwarded-For, X-Api-Key, Cookie, Accept), `body` (up to 64 KB), `response` (up to 8 KB), extracted `artifacts` (URLs, domains, IPs, base64 payloads including URLs decoded from base64, SSH public keys, crypto wallets) and `extra` fields (SSH session id, client version, persona, username, Docker image/cmd/binds/privileged, Jenkins credentials, kubelet command).
+Each JSONL line is one JSON event: `time`, `service`, `remote_ip` (IP only), `protocol`, `method`, `path`, `status`, `conn_id`, `seq`, `duration_ms`, `req_bytes`, `resp_bytes`, `fingerprint`, `country`/`asn`/`as_org`, `headers` (all request headers up to 16 KB), `body` (up to 64 KB), `response` (up to 8 KB), extracted `artifacts` and `extra` fields.
+
+Artifact types: `url`, `domain`, `ip` (IPv4/IPv6), `base64`, `decoded_script`, `ssh_key`, `private_key`, `wallet`, `jwt`, `cloud_key`, `uploaded_file`. Base64 payloads are decoded and scanned for URLs/IPs and printable scripts; percent-encoded form bodies are decoded too.
+
+Structured `extra` fields include:
+- HTTP/TLS: `tls_version`, `tls_cipher`, `tls_sni`, `tls_alpn`, `tls_client_cert` per request; TLS ClientHello handshake events with `ja3`, `ja3_str`, `ja4`, SNI/ALPN/versions.
+- SSH: `session_id`, `username`, `auth_method`, `client_version`, persona/hostname/cwd, `hassh` + advertised kex/enc/mac/comp on handshake, `env`, `pty`/request events, command `duration_ms`; SCP/SFTP uploads with filename, size, sha256, preview.
+- Ollama/LiteLLM: `model`, `name`, `prompt`, `message`, `stream`, `tools`, `modelfile`, `input` (structured from JSON).
+- Docker: image, cmd, binds, privileged, network/pid modes, cap_add.
+- Jenkins: `script_len`/`script_sha256`, form-decoded script, login username/password.
+- Kubernetes/kubelet: `namespace`, `resource`, `name`, `api_group`/`api_version`, kubelet `command` and pod/container path fields.
+- Memcached: data size/sha256 for `set`/`add`/etc.
+
+Every event also has a short `fingerprint` (service/IP/protocol/method/path/body hash) used for repeat aggregation in the viewer. Raw events are still stored in full.
 
 ## Web viewer (HTTPS on port 5)
 
 Open `https://<server-ip>:5/`, accept the self-signed certificate, and log in with `VIEWER_USER` / `VIEWER_PASSWORD`.
 
 Features:
-- service filter: All / SSH / Ollama / Docker API / Jenkins / Kubernetes
-- date range (`From` / `To` in local browser time)
-- remote IP filter
-- full-text search over method, path/command, body and response
-- limit selector (100–2000) and optional 10-second auto-refresh
-- expandable details per event: request body, emulated response, headers, extracted artifacts, extra fields
-
-The viewer reads directly from the per-service JSONL logs; no database import is needed.
+- filters: service (all 12 log types), date range, IP, country, User-Agent, method, HTTP status, artifact type, extra field text, full-text search
+- aggregate repeated events (`xN` badge + first/last seen) while keeping raw logs intact
+- pagination (`Load More`), live refresh mode (5s)
+- charts/stats: totals, per-service, per-country, per-day, artifact types, top IPs
+- click an IP for a cross-service dossier (country/ASN/org, first/last, per-service counts, usernames, unique artifacts, recent events)
+- expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint
+- export matching events to JSON or CSV
+- viewer login audit: failed/successful Basic Auth attempts logged to `viewer.jsonl`
 
 ## Running with Docker Compose
 
@@ -56,27 +72,33 @@ VIEWER_USER=admin
 VIEWER_PASSWORD=change-me-please
 ```
 
+Optional GeoIP/ASN data (server downloads, not committed):
+
+```sh
+mkdir -p app/geoip
+curl -fsSL -o app/geoip/dbip-country-lite-2026-12.csv.gz https://download.db-ip.com/free/dbip-country-lite-2026-12.csv.gz
+curl -fsSL -o app/geoip/dbip-asn-lite-2026-12.csv.gz https://download.db-ip.com/free/dbip-asn-lite-2026-12.csv.gz
+```
+
 Then:
 
 ```sh
 docker compose up -d --build
 ```
 
-Compose publishes host ports `22`, `11434`, `2375`, `8080`, `6443`, `10250` and `5` (viewer), and mounts `app/db/`, `app/keys/`, `app/logs/`.
+Compose publishes the ports in the table above and mounts `app/keys/`, `app/logs/` and `app/geoip/`.
 
-The container runs as UID `1000`; when creating the mounted directories manually on the host, make sure they are writable by that UID (`chown -R 1000:1000 app/db app/keys app/logs`).
+The container runs as UID `1000`; when creating the mounted directories manually on the host, make sure they are writable by that UID (`chown -R 1000:1000 app/keys app/logs app/geoip`).
 
 ## Local build and run
 
-Requires Go 1.27+ and a C compiler (CGO is used by `go-sqlite3`):
+Pure Go, no CGO or SQLite dependency:
 
 ```sh
 cd app
-CGO_ENABLED=1 go build -o server ./cmd/honeypot
+CGO_ENABLED=0 go build -o server ./cmd/honeypot
 VIEWER_PASSWORD=change-me ./server fakeshell -p 2222 -k keys/id_rsa -C
 ```
-
-Defaults: Ollama `11434`, Docker `2375`, Jenkins `8080`, Kubernetes API `6443`, kubelet `10250`, viewer `8443` (map to host port 5 in Docker).
 
 ## Flags
 
@@ -86,24 +108,33 @@ Defaults: Ollama `11434`, Docker `2375`, Jenkins `8080`, Kubernetes API `6443`, 
 | `-i, --interface` | Bind address (default 0.0.0.0) |
 | `-k, --key` | SSH host private key path, generated if missing |
 | `-f, --fingerprint` | SSH server version string |
-| `-d, --db` | SQLite database path (default `db/honeypot.db`) |
-| `--logs-dir` | Per-service JSONL log directory (default `logs`) |
+| `--logs-dir` | Per-service JSONL log root (default `logs`) |
+| `--geoip-dir` | DB-IP Lite CSV directory (default `geoip`) |
 | `--cert-dir` | Self-signed TLS certificate directory (default `keys`) |
-| `--ollama-port` | Ollama API port (default 11434, `0` disables) |
-| `--docker-port` | Docker API port (default 2375, `0` disables) |
-| `--jenkins-port` | Jenkins port (default 8080, `0` disables) |
-| `--kube-api-port` | Kubernetes API port (default 6443, `0` disables) |
-| `--kubelet-port` | Kubelet port (default 10250, `0` disables) |
-| `--viewer-port` | HTTPS viewer port (default 8443, `0` disables) |
+| `--ollama-port` | Ollama API port (default 11434) |
+| `--docker-port` | Docker API port (default 2375) |
+| `--jenkins-port` | Jenkins port (default 8080) |
+| `--kube-api-port` | Kubernetes API port (default 6443) |
+| `--kubelet-port` | Kubelet HTTPS port (default 10250) |
+| `--kubelet-ro-port` | Kubelet read-only HTTP port (default 10255) |
+| `--etcd-port` | etcd port (default 2379) |
+| `--comfyui-port` | ComfyUI port (default 8188) |
+| `--jupyter-port` | Jupyter port (default 8888) |
+| `--litellm-port` | LiteLLM port (default 4000) |
+| `--memcached-port` | Memcached port (default 11211) |
+| `--telnet-port` | Telnet port (default 23) |
+| `--viewer-port` | HTTPS viewer port (default 8443) |
 | `--viewer-user` | Viewer basic auth user (or `VIEWER_USER`, default `admin`) |
 | `--viewer-pass` | Viewer basic auth password (or `VIEWER_PASSWORD`, required) |
-| `-H, --hostname` | Hostname for fake shell (`fakeshell`) |
-| `-C, --logcmd` | Log fake-shell commands to SQLite and `ssh.jsonl` (`fakeshell`) |
+| `-H, --hostname` | Override hostname for fake shell (`fakeshell`; default: per-persona hostname) |
+| `-C, --logcmd` | Log fake-shell commands to `ssh.jsonl` (`fakeshell`) |
 | `-m, --message` | Warning message after authentication (`warn`) |
 
 ## Fake shell (SSH)
 
-- Deterministic persona per SSH session: Debian 12 x64, Ubuntu 22 x64, Alpine 3.19 arm64, CentOS 7 x64 + NVIDIA, Ubuntu 20 x64 + NVIDIA.
-- Emulates bot-relevant commands (`uname` with flags, `cat /etc/*`, `/proc/*`, `/sys/*`, `free`, `df`, `lscpu`, `lspci`, `nvidia-smi` incl. GPU query pipelines, `systemd-detect-virt`, `crontab`, `ps`, `ss`, `ip`, `wget`/`curl` with real URL/`-O`/quiet flags, `sudo`/`sh -c`, write-tests, `busybox` and more).
-- Shell parsing supports `;`, `&&`, `||`, pipes `|` with `grep`/`egrep`/`awk`/`head`/`tail`/`cut`/`tr`/`sort`/`uniq`/`wc`/`sed`/`base64 -d`, redirections, `echo -e` hex/octal escapes (e.g. `echo -e "\x6F\x6B"` → `ok`) and recursive `sudo`/`sh -c`/decoded base64 scripts.
-- Accepts password, public key and keyboard-interactive auth; records credentials, key fingerprint/authorized key, client version and commands.
+- Deterministic persona per SSH connection: Debian 12 x64, Ubuntu 22 x64, Alpine 3.19 arm64, CentOS 7 x64 + NVIDIA, Ubuntu 20 x64 + NVIDIA, Debian 12 in Docker, Ubuntu 22 as a Kubernetes pod (with serviceaccount token, cgroup, `/.dockerenv`). Each persona has its own hostname and IP.
+- Stateful per-session shell: virtual filesystem persists across commands (`>`, `>>`, `echo`, `printf`, `base64 -d > file`, `wget`/`curl -O`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `cat`, `ls`, `head`, `tail`, `grep`, `awk`, `sh file`, `./file`, `source`), `cd`/`pwd`, environment variables (`export`, `VAR=val`, `$VAR`, `$?`), conditional `&&`/`||` tied to exit status, `test`/`[`.
+- Bot-relevant commands: `uname` flags, `cat /etc/*`, `/proc/*`, `/sys/*`, `/run/secrets/kubernetes.io/*`, `free`, `df`, `lscpu`, `lspci`, `nvidia-smi` pipelines, `systemd-detect-virt`, `crontab`, `ps`, `ss`, `ip`, `ifconfig`, `mount` (overlay for containers), `wget`/`curl`, `sudo`/`nohup`/`setsid`/`timeout`, `busybox`, `strings`, `ldd`, `openssl`, `kubectl`, `docker`, `apt`/`yum`, `id`, `hostname`, etc.
+- Shell parsing supports `;`, `&&`, `||`, pipes `|` with `grep`/`egrep`/`awk`/`head`/`tail`/`cut`/`tr`/`sort`/`uniq`/`wc`/`sed`/`base64 -d`, redirections, `echo -e` hex/octal escapes and recursive `sudo`/`sh -c`/script/base64-decoded execution.
+- SSH metadata: password, public key and keyboard-interactive attempts; client banner and KEXINIT HASSH/algorithms; env and pty requests; per-command timing; session start/end with duration/bytes/command count.
+- Upload capture: SCP (`scp -t`) and SFTP uploads are recorded with path, size, sha256 and text/base64 preview, and placed in the session virtual FS.
