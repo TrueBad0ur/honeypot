@@ -23,9 +23,10 @@ type Session struct {
 	Cwd        string
 	Home       string
 	Env        map[string]string
-	Files      map[string]string
-	Dirs       map[string]bool
-	LastExit   int
+	Files          map[string]string
+	Dirs           map[string]bool
+	LastExit       int
+	HistoryCleared bool
 }
 
 func NewSession(username, hostname string, p Persona) *Session {

@@ -48,10 +48,13 @@ func (s *Server) logUploadData(sess ssh.Session, filename, source string, totalS
 			Context: fmt.Sprintf("sha256=%s size=%d", shaHex, totalSize),
 		}},
 	}
-	if full != nil {
-		if st := s.getSessionState(sess); st != nil {
-			st.WriteFile(filename, string(full), false)
+	if st := s.getSessionState(sess); st != nil {
+		stored := full
+		if stored == nil && totalSize > 0 {
+			stored = []byte(fakeUploadedBinary)
 		}
+		st.WriteFile(filename, string(stored), false)
+		s.rememberUpload(st.RemoteIP, st.ResolvePath(filename), string(stored))
 	}
 	if s.log != nil {
 		if err := s.log.Write(ev); err != nil {

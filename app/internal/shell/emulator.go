@@ -803,17 +803,44 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 			s.LastExit = 1
 		}
 		return ""
-	case "exit", "chmod", "chown", "history", "sleep", "ln", "rmdir",
-		"ulimit", "sync", "clear", "kill", "pkill", "killall", "wait",
-		"chattr", "lsattr", "lockr", "insmod", "rmmod", "modprobe", "sysctl",
+	case "exit", "chmod", "chown", "sleep", "ln", "rmdir",
+		"ulimit", "sync", "clear", "kill", "pkill", "wait",
+		"lsattr", "lockr", "insmod", "rmmod", "modprobe", "sysctl",
 		"swapon", "swapoff", "ufw", "firewall-cmd", "nft", "timedatectl",
 		"hostnamectl", "locale", "stty", "tput", "reset", "reboot", "shutdown",
 		"poweroff", "telinit", "tftp", "ftp", "scp", "sftp", "nc", "ncat",
 		"socat", "tcpdump", "tar", "gzip", "gunzip", "xz":
 		return ""
+	case "history":
+		if hasFlag(restArgs, "c") {
+			s.HistoryCleared = true
+		}
+		return ""
+	case "killall":
+		for _, name := range nonFlagArgs(restArgs) {
+			if pidofOutput([]string{name}) == "" {
+				out.WriteString(name + ": no process found\n")
+			}
+		}
+		return out.String()
+	case "chattr":
+		for _, f := range nonFlagArgs(restArgs) {
+			abs := s.ResolvePath(f)
+			if _, ok := s.Files[abs]; ok {
+				continue
+			}
+			if _, ok := catFile(abs, s); !ok {
+				out.WriteString(fmt.Sprintf("chattr: No such file or directory while trying to stat %s\n", abs))
+			}
+		}
+		return out.String()
 	case "rm":
 		for _, a := range nonFlagArgs(restArgs) {
 			abs := s.ResolvePath(a)
+			base := pathpkg.Base(abs)
+			if base == ".bash_history" || base == ".zsh_history" {
+				s.HistoryCleared = true
+			}
 			delete(s.Files, abs)
 			delete(s.Dirs, abs)
 		}
@@ -1673,6 +1700,9 @@ func catFile(file string, s *Session) (string, bool) {
 	case strings.Contains(file, "authorized_keys"):
 		return "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyMockKeyMockKeyMockKeyMockKeyMockKey operator@vps\n", true
 	case strings.Contains(file, "bash_history") || strings.Contains(file, "zsh_history"):
+		if s.HistoryCleared {
+			return "", false
+		}
 		return "ls -la\ncd /tmp\nuname -a\n", true
 	case strings.Contains(file, "/var/spool/cron"):
 		return "", true

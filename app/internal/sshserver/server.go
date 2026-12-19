@@ -34,14 +34,16 @@ const (
 )
 
 type Server struct {
-	cfg     config.Config
-	log     *servicelog.Log
-	ssh     *ssh.Server
-	wg      sync.WaitGroup
-	mu      sync.Mutex
-	state   map[string]*shell.Session
-	auth    map[string]string
-	connIDs map[string]string
+	cfg           config.Config
+	log           *servicelog.Log
+	ssh           *ssh.Server
+	wg            sync.WaitGroup
+	mu            sync.Mutex
+	state         map[string]*shell.Session
+	auth          map[string]string
+	connIDs       map[string]string
+	sharedUploads map[string]map[string]string
+	sharedOrder   map[string][]string
 }
 
 func New(cfg config.Config, svcLog *servicelog.Log) (*Server, error) {
@@ -50,11 +52,13 @@ func New(cfg config.Config, svcLog *servicelog.Log) (*Server, error) {
 		return nil, err
 	}
 	srv := &Server{
-		cfg:     cfg,
-		log:     svcLog,
-		state:   map[string]*shell.Session{},
-		auth:    map[string]string{},
-		connIDs: map[string]string{},
+		cfg:           cfg,
+		log:           svcLog,
+		state:         map[string]*shell.Session{},
+		auth:          map[string]string{},
+		connIDs:       map[string]string{},
+		sharedUploads: map[string]map[string]string{},
+		sharedOrder:   map[string][]string{},
 	}
 	srv.ssh = &ssh.Server{
 		Addr:                       net.JoinHostPort(cfg.Host.String(), strconv.Itoa(int(cfg.Port))),
@@ -189,8 +193,21 @@ func (s *Server) getSessionState(sess ssh.Session) *shell.Session {
 	if s.log != nil {
 		st.Downloader = payloads.ForDir(s.log.Dir())
 	}
+	s.applySharedUploadsLocked(st.RemoteIP, st)
 	s.state[key] = st
 	return st
+}
+
+func (s *Server) applySharedUploadsLocked(ip string, st *shell.Session) {
+	for path, content := range s.sharedUploads[ip] {
+		st.Files[path] = content
+	}
+}
+
+func (s *Server) applySharedUploads(ip string, st *shell.Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applySharedUploadsLocked(ip, st)
 }
 
 func (s *Server) dropConnection(key string) {

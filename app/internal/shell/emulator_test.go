@@ -5,6 +5,35 @@ import (
 	"testing"
 )
 
+func TestCleanupCommandBehavior(t *testing.T) {
+	p := personas[0]
+	s := NewSession("bot", "box", p)
+	s.WriteFile("/var/tmp/payload", "\x7fELF\x02\x01\x01\x00SIMULATED\n", false)
+	out := s.Emulate(`crontab -r ; chattr -iae /var/tmp/Documents/.diicot ; pkill java ; killall java ; killall cache ; cd /var/tmp && chmod +x payload && ./payload >/dev/null 2>&1 & disown ; history -c ; rm -rf .bash_history ~/.bash_history`)
+	if !strings.Contains(out, "chattr: No such file or directory while trying to stat /var/tmp/Documents/.diicot") {
+		t.Errorf("chattr missing file = %q", out)
+	}
+	if !strings.Contains(out, "java: no process found") {
+		t.Errorf("killall missing process = %q", out)
+	}
+	if strings.Contains(out, "cache: no process found") {
+		t.Errorf("killall known process = %q", out)
+	}
+	if strings.Contains(out, "command not found") {
+		t.Errorf("cleanup command = %q", out)
+	}
+	if s.Cwd != "/var/tmp" {
+		t.Errorf("cleanup cwd = %q", s.Cwd)
+	}
+	hist := s.Emulate("cat ~/.bash_history")
+	if strings.Contains(hist, "ls -la") || !strings.Contains(hist, "No such file") {
+		t.Errorf("cleared history = %q", hist)
+	}
+	if got := s.Emulate("chattr -iae ~/.ssh/authorized_keys"); got != "" {
+		t.Errorf("chattr existing file = %q", got)
+	}
+}
+
 func TestEmulateCommand(t *testing.T) {
 	p := personas[0]
 	cases := []struct {
