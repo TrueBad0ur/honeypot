@@ -747,7 +747,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	switch cmd {
 	case "for", "do", "done", "if", "then", "fi", "else", "elif", "while", "until",
 		"select", "case", "esac", "function", "return", "continue", "break", "read", ":",
-		"xargs", "start", "enable", "config", "system", "linuxshell", "shell", "su":
+		"xargs", "su":
 		return ""
 	}
 
@@ -816,6 +816,11 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 			s.HistoryCleared = true
 		}
 		return ""
+	case "enable":
+		if len(nonFlagArgs(restArgs)) == 0 {
+			out.WriteString("enable .\nenable :\nenable [\nenable alias\nenable bg\nenable cd\nenable echo\nenable enable\nenable eval\nenable exec\nenable exit\nenable export\nenable kill\nenable printf\nenable pwd\nenable read\nenable test\nenable true\nenable type\nenable unset\nenable wait\n")
+		}
+		return out.String()
 	case "killall":
 		for _, name := range nonFlagArgs(restArgs) {
 			if _, ok := s.Processes[name]; ok {

@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+func TestRouterShellEscapeCommands(t *testing.T) {
+	p := personas[0]
+	for _, cmd := range []string{"start", "config terminal", "system", "linuxshell", "shell"} {
+		got := EmulateCommand(cmd, "bot", "box", p)
+		if !strings.Contains(got, "command not found") {
+			t.Errorf("%q = %q", cmd, got)
+		}
+	}
+	if got := EmulateCommand("enable", "bot", "box", p); !strings.Contains(got, "enable .") {
+		t.Errorf("enable = %q", got)
+	}
+	for _, cmd := range []string{"sh", "su"} {
+		if got := EmulateCommand(cmd, "bot", "box", p); got != "" {
+			t.Errorf("%q = %q", cmd, got)
+		}
+	}
+}
+
 func TestCleanupCommandBehavior(t *testing.T) {
 	p := personas[0]
 	s := NewSession("bot", "box", p)
@@ -278,8 +296,8 @@ func TestSessionVirtualFSAndState(t *testing.T) {
 		{"if test -f /tmp/nope; then echo yes; else echo no; fi", "no\n"},
 		{"for i in 1 2 3; do echo $i; done", "1\n"},
 		{"echo ok || while read i; do echo no; done", "ok\n"},
-		{"start", ""},
-		{"config terminal", ""},
+		{"start", "bash: start: command not found\n"},
+		{"config terminal", "bash: config: command not found\n"},
 		{"su", ""},
 		{"crontab -r", ""},
 		{"echo aGVsbG8= | base64 -d > /tmp/dec; cat /tmp/dec", "hello"},

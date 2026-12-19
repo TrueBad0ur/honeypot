@@ -275,18 +275,22 @@ func TestTelnetHandler(t *testing.T) {
 			if ev.ConnID == "" || ev.Extra["hostname"] == "" || ev.Extra["persona"] == "" || ev.Extra["session_id"] == "" {
 				t.Errorf("telnet command missing connection metadata: %+v", ev)
 			}
-			if strings.Contains(ev.Response, "command not found") || strings.Contains(ev.Response, "No such file") {
-				sawErr = true
-			}
 			switch ev.Path {
 			case "id":
 				sawCmd = ev.Response != ""
 			case "enable":
-				sawEnable = ev.Response == ""
+				sawEnable = strings.Contains(ev.Response, "enable .")
 			case "/bin/busybox cat /bin/ls|more":
 				sawCat = strings.HasPrefix(ev.Response, "\x7fELF")
+				if strings.Contains(ev.Response, "command not found") || strings.Contains(ev.Response, "No such file") {
+					sawErr = true
+				}
 			case "dd bs=52 count=1 if=/bin/ls":
 				sawDD = strings.HasPrefix(ev.Response, "\x7fELF") && strings.Contains(ev.Response, "1+0 records out")
+			default:
+				if strings.Contains(ev.Response, "command not found") || strings.Contains(ev.Response, "No such file") {
+					sawErr = true
+				}
 			}
 		}
 	}
