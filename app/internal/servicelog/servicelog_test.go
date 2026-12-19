@@ -81,6 +81,38 @@ func TestQueryReverseLargeFile(t *testing.T) {
 	}
 }
 
+func TestStatsIncrementalCache(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(ts int64, country string) {
+		t.Helper()
+		if err := l.Write(Event{Time: ts, Service: "ssh", RemoteIP: "1.2.3.4", Country: country, Method: "password", Path: "root"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(100, "US")
+	write(101, "DE")
+	got, err := l.Stats(Filter{Service: "ssh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Total != 2 || got.ByCountry["US"] != 1 || got.ByCountry["DE"] != 1 {
+		t.Fatalf("initial stats = %+v", got)
+	}
+	write(102, "US")
+	write(103, "US")
+	got, err = l.Stats(Filter{Service: "ssh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Total != 4 || got.ByCountry["US"] != 3 || got.TopIPs[0].Count != 4 {
+		t.Fatalf("incremental stats = %+v", got)
+	}
+}
+
 func TestWriteSeparateFilesAndQuery(t *testing.T) {
 	dir := t.TempDir()
 	l, err := Open(dir)

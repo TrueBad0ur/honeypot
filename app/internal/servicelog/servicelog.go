@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,6 +59,9 @@ type Log struct {
 	dir string
 	mu  sync.Mutex
 	geo *geoip.DB
+
+	statsMu    sync.Mutex
+	statsCache map[statsCacheKey]*statsCacheEntry
 }
 
 func Open(dir string) (*Log, error) {
@@ -623,31 +627,51 @@ type statsLightEvent struct {
 	} `json:"artifacts"`
 }
 
-func scanFileStatsLight(path string, fn func(statsLightEvent) bool) error {
+// scanFileStatsLightFrom reads complete JSONL lines starting at offset and
+// returns the offset just past the last complete line consumed.
+func scanFileStatsLightFrom(path string, offset int64, fn func(statsLightEvent) bool) (int64, error) {
 	fh, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			return offset, nil
 		}
-		return err
+		return offset, err
 	}
 	defer fh.Close()
-	sc := bufio.NewScanner(fh)
-	sc.Buffer(make([]byte, 64<<10), 2<<20)
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-		var ev statsLightEvent
-		if err := json.Unmarshal(line, &ev); err != nil {
-			continue
-		}
-		if !fn(ev) {
-			return nil
+	fi, err := fh.Stat()
+	if err != nil {
+		return offset, err
+	}
+	if offset < 0 || offset > fi.Size() {
+		offset = 0
+	}
+	if offset > 0 {
+		if _, err := fh.Seek(offset, io.SeekStart); err != nil {
+			return offset, err
 		}
 	}
-	return sc.Err()
+	rd := bufio.NewReaderSize(io.LimitReader(fh, fi.Size()-offset), 128<<10)
+	consumed := offset
+	for {
+		line, err := rd.ReadBytes('\n')
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			consumed += int64(len(line))
+			line = bytes.TrimRight(line[:len(line)-1], "\r")
+			if len(line) > 0 {
+				var ev statsLightEvent
+				if json.Unmarshal(line, &ev) == nil && !fn(ev) {
+					return consumed, nil
+				}
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return consumed, err
+		}
+	}
+	return consumed, nil
 }
 
 func (f Filter) matchesStatsLight(ev statsLightEvent) bool {
@@ -707,8 +731,187 @@ type IPCount struct {
 	Count int    `json:"count"`
 }
 
+type statsCacheKey struct {
+	Service      string
+	From         int64
+	To           int64
+	IP           string
+	Country      string
+	Method       string
+	ArtifactType string
+	Status       int
+}
+
+type statsCacheEntry struct {
+	used          time.Time
+	total         int
+	byService     map[string]int
+	byDay         map[string]int
+	byCountry     map[string]int
+	artifactTypes map[string]int
+	ipCounts      map[string]int
+	offsets       map[string]int64
+}
+
+func newStatsCacheEntry() *statsCacheEntry {
+	return &statsCacheEntry{
+		used:          time.Now(),
+		byService:     map[string]int{},
+		byDay:         map[string]int{},
+		byCountry:     map[string]int{},
+		artifactTypes: map[string]int{},
+		ipCounts:      map[string]int{},
+		offsets:       map[string]int64{},
+	}
+}
+
+func (e *statsCacheEntry) reset() {
+	e.used = time.Now()
+	e.total = 0
+	e.byService = map[string]int{}
+	e.byDay = map[string]int{}
+	e.byCountry = map[string]int{}
+	e.artifactTypes = map[string]int{}
+	e.ipCounts = map[string]int{}
+	e.offsets = map[string]int64{}
+}
+
+func (e *statsCacheEntry) add(ev statsLightEvent) {
+	e.total++
+	e.byService[ev.Service]++
+	e.byDay[dateDir(ev.Time)]++
+	if ev.Country != "" {
+		e.byCountry[ev.Country]++
+	}
+	if ev.RemoteIP != "" {
+		e.ipCounts[ev.RemoteIP]++
+	}
+	for _, a := range ev.Artifacts {
+		e.artifactTypes[a.Type]++
+	}
+}
+
+func cloneIntMap(src map[string]int) map[string]int {
+	out := make(map[string]int, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func (l *Log) statsLight(f Filter, days []string, svc string) (*StatsResult, error) {
+	svcKey := f.Service
+	if svcKey == "" || svcKey == "all" {
+		svcKey = ""
+	}
+	key := statsCacheKey{
+		Service:      svcKey,
+		From:         f.From,
+		To:           f.To,
+		IP:           f.IP,
+		Country:      f.Country,
+		Method:       f.Method,
+		ArtifactType: f.ArtifactType,
+		Status:       f.Status,
+	}
+	l.statsMu.Lock()
+	defer l.statsMu.Unlock()
+	if l.statsCache == nil {
+		l.statsCache = map[statsCacheKey]*statsCacheEntry{}
+	}
+	entry := l.statsCache[key]
+	if entry == nil {
+		if len(l.statsCache) >= 16 {
+			var oldKey statsCacheKey
+			var oldTime time.Time
+			for k, e := range l.statsCache {
+				if oldTime.IsZero() || e.used.Before(oldTime) {
+					oldKey, oldTime = k, e.used
+				}
+			}
+			delete(l.statsCache, oldKey)
+		}
+		entry = newStatsCacheEntry()
+		l.statsCache[key] = entry
+	}
+	entry.used = time.Now()
+
+	// If a log file was truncated or replaced, rebuild the aggregate.
+	for _, day := range days {
+		for _, path := range l.dayFiles(day, svc) {
+			fi, err := os.Stat(path)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return nil, err
+			}
+			if fi.Size() < entry.offsets[path] {
+				entry.reset()
+				break
+			}
+		}
+	}
+	for _, day := range days {
+		for _, path := range l.dayFiles(day, svc) {
+			fi, err := os.Stat(path)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return nil, err
+			}
+			off := entry.offsets[path]
+			if fi.Size() <= off {
+				continue
+			}
+			newOff, err := scanFileStatsLightFrom(path, off, func(ev statsLightEvent) bool {
+				if f.matchesStatsLight(ev) {
+					entry.add(ev)
+				}
+				return true
+			})
+			if err != nil {
+				return nil, err
+			}
+			entry.offsets[path] = newOff
+		}
+	}
+
+	res := &StatsResult{
+		Total:         entry.total,
+		ByService:     cloneIntMap(entry.byService),
+		ByDay:         cloneIntMap(entry.byDay),
+		ByCountry:     cloneIntMap(entry.byCountry),
+		ArtifactTypes: cloneIntMap(entry.artifactTypes),
+	}
+	for ip, c := range entry.ipCounts {
+		res.TopIPs = append(res.TopIPs, IPCount{IP: ip, Count: c})
+	}
+	sort.Slice(res.TopIPs, func(i, j int) bool {
+		if res.TopIPs[i].Count != res.TopIPs[j].Count {
+			return res.TopIPs[i].Count > res.TopIPs[j].Count
+		}
+		return res.TopIPs[i].IP < res.TopIPs[j].IP
+	})
+	if len(res.TopIPs) > 20 {
+		res.TopIPs = res.TopIPs[:20]
+	}
+	return res, nil
+}
+
 func (l *Log) Stats(f Filter) (*StatsResult, error) {
 	f.Limit, f.Offset, f.Aggregate = 0, 0, false
+	svc := l.selectedService(f)
+	fromDate, toDate := dateBounds(f)
+	days, err := l.dateDirs(fromDate, toDate)
+	if err != nil {
+		return nil, err
+	}
+	if f.UserAgent == "" && f.Extra == "" && f.Q == "" {
+		return l.statsLight(f, days, svc)
+	}
+
 	res := &StatsResult{
 		ByService:     map[string]int{},
 		ByDay:         map[string]int{},
@@ -716,38 +919,8 @@ func (l *Log) Stats(f Filter) (*StatsResult, error) {
 		ArtifactTypes: map[string]int{},
 	}
 	ipCounts := map[string]int{}
-	svc := l.selectedService(f)
-	fromDate, toDate := dateBounds(f)
-	days, err := l.dateDirs(fromDate, toDate)
-	if err != nil {
-		return nil, err
-	}
-	light := f.UserAgent == "" && f.Extra == "" && f.Q == ""
 	for _, day := range days {
 		for _, path := range l.dayFiles(day, svc) {
-			if light {
-				if err := scanFileStatsLight(path, func(ev statsLightEvent) bool {
-					if !f.matchesStatsLight(ev) {
-						return true
-					}
-					res.Total++
-					res.ByService[ev.Service]++
-					res.ByDay[dateDir(ev.Time)]++
-					if ev.Country != "" {
-						res.ByCountry[ev.Country]++
-					}
-					if ev.RemoteIP != "" {
-						ipCounts[ev.RemoteIP]++
-					}
-					for _, a := range ev.Artifacts {
-						res.ArtifactTypes[a.Type]++
-					}
-					return true
-				}); err != nil {
-					return nil, err
-				}
-				continue
-			}
 			if err := scanFile(path, func(ev Event) bool {
 				if !f.matches(ev) {
 					return true
