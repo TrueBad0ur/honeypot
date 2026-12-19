@@ -263,11 +263,18 @@ func TestTelnetHandler(t *testing.T) {
 	}
 	evs := readEvents(t, dir, "telnet")
 	var sawAuth, sawCmd, sawEnable, sawCat, sawDD, sawErr bool
+	var authSID, authHost, authPersona string
 	for _, ev := range evs {
 		if ev.Method == "password" && ev.Path == "root" && ev.Body == "secret" {
 			sawAuth = true
+			authSID = ev.ConnID
+			authHost = ev.Extra["hostname"]
+			authPersona = ev.Extra["persona"]
 		}
 		if ev.Method == "command" {
+			if ev.ConnID == "" || ev.Extra["hostname"] == "" || ev.Extra["persona"] == "" || ev.Extra["session_id"] == "" {
+				t.Errorf("telnet command missing connection metadata: %+v", ev)
+			}
 			if strings.Contains(ev.Response, "command not found") || strings.Contains(ev.Response, "No such file") {
 				sawErr = true
 			}
@@ -283,8 +290,19 @@ func TestTelnetHandler(t *testing.T) {
 			}
 		}
 	}
-	if !sawAuth || !sawCmd || !sawEnable || !sawCat || !sawDD || sawErr {
-		t.Fatalf("telnet events auth=%v cmd=%v enable=%v cat=%v dd=%v err=%v", sawAuth, sawCmd, sawEnable, sawCat, sawDD, sawErr)
+	if !sawAuth || !sawCmd || !sawEnable || !sawCat || !sawDD || sawErr || authSID == "" || authHost == "" || authPersona == "" {
+		t.Fatalf("telnet events auth=%v cmd=%v enable=%v cat=%v dd=%v err=%v sid=%q host=%q persona=%q", sawAuth, sawCmd, sawEnable, sawCat, sawDD, sawErr, authSID, authHost, authPersona)
+	}
+}
+
+func TestTelnetReadLineLongCommand(t *testing.T) {
+	line := strings.Repeat("a", 5000)
+	got, err := telnetReadLine(bufio.NewReader(strings.NewReader(line + "\r\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(line) {
+		t.Fatalf("telnetReadLine length = %d, want %d", len(got), len(line))
 	}
 }
 

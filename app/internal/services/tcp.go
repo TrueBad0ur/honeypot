@@ -18,6 +18,7 @@ import (
 
 const (
 	tcpIdleTimeout         = 2 * time.Minute
+	maxTelnetLine          = 64 << 10
 	maxMemcachedItemSize   = 64 << 10
 	maxMemcachedStoreBytes = 1 << 20
 	maxMemcachedItems      = 256
@@ -50,7 +51,7 @@ func telnetReadLine(rd *bufio.Reader) (string, error) {
 		if c == '\r' || c == 0 || (c < 0x20 && c != '\t') {
 			continue
 		}
-		if b.Len() < 4096 {
+		if b.Len() < maxTelnetLine {
 			b.WriteByte(c)
 		}
 	}
@@ -91,6 +92,7 @@ func TelnetHandler(log *servicelog.Log) func(net.Conn) {
 			Service:   "telnet",
 			RemoteIP:  ip,
 			Protocol:  "telnet",
+			ConnID:    sid,
 			Method:    "password",
 			Path:      user,
 			Status:    200,
@@ -100,6 +102,7 @@ func TelnetHandler(log *servicelog.Log) func(net.Conn) {
 				"username":   user,
 				"session_id": sid,
 				"hostname":   hostname,
+				"persona":    persona.Name,
 			},
 		})
 		state := shell.NewSession(user, hostname, persona)
@@ -108,7 +111,14 @@ func TelnetHandler(log *servicelog.Log) func(net.Conn) {
 			state.Downloader = payloads.ForDir(log.Dir())
 		}
 		writeCRLF(conn, "\r\nWelcome to "+hostname+"\r\n")
-		writeCRLF(conn, user+"@"+hostname+":~# ")
+		prompt := func() string {
+			suffix := "$"
+			if user == "root" {
+				suffix = "#"
+			}
+			return user + "@" + hostname + ":" + state.PromptPath() + suffix + " "
+		}
+		writeCRLF(conn, prompt())
 		for {
 			_ = conn.SetDeadline(time.Now().Add(tcpIdleTimeout))
 			line, err := telnetReadLine(rd)
@@ -116,31 +126,52 @@ func TelnetHandler(log *servicelog.Log) func(net.Conn) {
 				return
 			}
 			if strings.TrimSpace(line) == "" {
-				writeCRLF(conn, user+"@"+hostname+":~# ")
+				writeCRLF(conn, prompt())
 				continue
 			}
 			if strings.TrimSpace(line) == "exit" || strings.TrimSpace(line) == "logout" || strings.TrimSpace(line) == "quit" {
-				logCommandTCP(log, "telnet", "telnet", sid, ip, user, line, "", 0)
+				logCommandTCP(log, "telnet", "telnet", sid, ip, user, line, "", 0, telnetCommandExtra(user, hostname, persona, state.Cwd))
 				return
 			}
 			t0 := time.Now()
 			out := state.Emulate(line)
 			dur := time.Since(t0)
-			logCommandTCP(log, "telnet", "telnet", sid, ip, user, line, out, dur)
+			logCommandTCP(log, "telnet", "telnet", sid, ip, user, line, out, dur, telnetCommandExtra(user, hostname, persona, state.Cwd))
 			if out != "" {
 				writeCRLF(conn, out)
 			}
-			writeCRLF(conn, user+"@"+hostname+":~# ")
+			writeCRLF(conn, prompt())
 		}
 	}
 }
 
-func logCommandTCP(log *servicelog.Log, service, protocol, sid, ip, user, command, out string, dur time.Duration) {
+func telnetCommandExtra(user, hostname string, persona shell.Persona, cwd string) map[string]string {
+	extra := map[string]string{
+		"username": user,
+		"hostname": hostname,
+		"persona":  persona.Name,
+		"cwd":      cwd,
+	}
+	if persona.Container != "" {
+		extra["container"] = persona.Container
+	}
+	return extra
+}
+
+func logCommandTCP(log *servicelog.Log, service, protocol, sid, ip, user, command, out string, dur time.Duration, extra map[string]string) {
+	evExtra := map[string]string{
+		"username":   user,
+		"session_id": sid,
+	}
+	for k, v := range extra {
+		evExtra[k] = v
+	}
 	writeLog(log, servicelog.Event{
 		Time:       time.Now().Unix(),
 		Service:    service,
 		RemoteIP:   ip,
 		Protocol:   protocol,
+		ConnID:     sid,
 		Method:     "command",
 		Path:       command,
 		Status:     200,
@@ -148,10 +179,7 @@ func logCommandTCP(log *servicelog.Log, service, protocol, sid, ip, user, comman
 		Body:       command,
 		Response:   out,
 		Artifacts:  loot.Extract(command),
-		Extra: map[string]string{
-			"username":   user,
-			"session_id": sid,
-		},
+		Extra:      evExtra,
 	})
 }
 
@@ -285,7 +313,7 @@ func MemcachedHandler(log *servicelog.Log) func(net.Conn) {
 					resp = "NOT_FOUND\r\n"
 				}
 			case "quit":
-				logCommandTCP(log, "memcached", "memcached", sid, ip, "", line, "", time.Since(t0))
+				logCommandTCP(log, "memcached", "memcached", sid, ip, "", line, "", time.Since(t0), nil)
 				return
 			default:
 				resp = "ERROR\r\n"

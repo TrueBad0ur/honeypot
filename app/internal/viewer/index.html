@@ -160,7 +160,7 @@
     </select>
   </label>
   <label class="checkbox"><input id="f-aggregate" type="checkbox"> Aggregate repeats</label>
-  <label class="checkbox"><input id="f-group-ssh" type="checkbox" checked> Group SSH sessions</label>
+  <label class="checkbox"><input id="f-group-ssh" type="checkbox" checked> Group SSH/Telnet sessions</label>
   <label class="checkbox"><input id="f-live" type="checkbox"> Live (5s)</label>
   <button id="apply" type="button">Apply</button>
   <button id="reset" class="secondary" type="button">Reset</button>
@@ -379,7 +379,7 @@ function ipCell(ev) {
 function protoMethodCell(ev) {
   const td = el('td', null, 'mono');
   let method = ev.method || '';
-  if ((ev.service || '') === 'ssh') {
+  if ((ev.service || '') === 'ssh' || (ev.service || '') === 'telnet') {
     if (method === 'handshake') method = 'connect';
     else if (isSSHAuthMethod(method)) method = 'login (' + method + ')';
   }
@@ -392,7 +392,7 @@ function protoMethodCell(ev) {
 
 function pathCell(ev) {
   const ex = ev.extra || {};
-  if ((ev.service || '') === 'ssh') {
+  if ((ev.service || '') === 'ssh' || (ev.service || '') === 'telnet') {
     const td = el('td', null, 'path');
     if (ev.method === 'handshake') {
       const banner = ev.body || ex.client_banner || 'unknown client';
@@ -469,11 +469,12 @@ function sshSessionSummary(events) {
   return s;
 }
 
-function sshGroupKey(ev) {
-  if ((ev.service || '') !== 'ssh' || ev.count) return null;
-  if (ev.conn_id) return 'conn:' + ev.conn_id;
+function sessionGroupKey(ev) {
+  const svc = ev.service || '';
+  if ((svc !== 'ssh' && svc !== 'telnet') || ev.count) return null;
+  if (ev.conn_id) return svc + ':conn:' + ev.conn_id;
   const sid = ev.extra && ev.extra.session_id;
-  if (sid) return 'sid:' + sid;
+  if (sid) return svc + ':sid:' + sid;
   return null;
 }
 
@@ -482,7 +483,7 @@ function groupDisplayItems(events) {
   const groups = new Map();
   const out = [];
   for (const ev of events) {
-    const key = sshGroupKey(ev);
+    const key = sessionGroupKey(ev);
     if (!key) {
       out.push({ kind: 'event', ev: ev });
       continue;
@@ -490,7 +491,7 @@ function groupDisplayItems(events) {
     let g = groups.get(key);
     if (!g) {
       g = {
-        kind: 'ssh-session', key: key, events: [], conn: ev.conn_id || '', sid: '',
+        kind: 'session', key: key, service: ev.service || 'ssh', events: [], conn: ev.conn_id || '', sid: '',
         ip: ev.remote_ip || '', country: ev.country || '', asn: ev.asn || '', as_org: ev.as_org || '',
         first: Number(ev.time || 0), last: Number(ev.time || 0), cachedEvents: null, loading: null
       };
@@ -512,8 +513,8 @@ function groupDisplayItems(events) {
     }
   }
   out.sort((a, b) => {
-    const ta = a.kind === 'ssh-session' ? a.last : Number(a.ev.time || 0);
-    const tb = b.kind === 'ssh-session' ? b.last : Number(b.ev.time || 0);
+    const ta = a.kind === 'session' ? a.last : Number(a.ev.time || 0);
+    const tb = b.kind === 'session' ? b.last : Number(b.ev.time || 0);
     return tb - ta;
   });
   return out;
@@ -527,7 +528,7 @@ function fetchSessionEvents(g) {
     return Promise.resolve(g.cachedEvents);
   }
   const params = new URLSearchParams();
-  params.set('service', 'ssh');
+  params.set('service', g.service || 'ssh');
   if (g.sid) params.set('sid', g.sid);
   if (g.conn) params.set('conn', g.conn);
   if (g.last) params.set('around', String(g.last));
@@ -706,19 +707,20 @@ function buildSessionDetailRow(g, events) {
 
 function appendSessionRow(g) {
   const sum = sshSessionSummary(g.events);
+  const svc = g.service || 'ssh';
   const hasActivity = sum.auth.length > 0 || sum.commands.length > 0;
   const tr = el('tr', null, 'event-row');
   const timeTd = timeCell({ time: g.last });
   timeTd.title = 'First: ' + fmtUTC(g.first) + ' · Last: ' + fmtUTC(g.last);
   tr.appendChild(timeTd);
 
-  const svcTd = serviceCell({ service: 'ssh' });
+  const svcTd = serviceCell({ service: svc });
   svcTd.appendChild(el('div', hasActivity ? 'session' : 'connect', 'muted small'));
   tr.appendChild(svcTd);
   tr.appendChild(ipCell({ remote_ip: g.ip, country: g.country, asn: g.asn, as_org: g.as_org }));
 
   const methodTd = el('td', null, 'mono');
-  methodTd.appendChild(el('div', 'ssh / session'));
+  methodTd.appendChild(el('div', svc + ' / session'));
   let authSub = 'no login attempt';
   if (sum.auth.length) {
     const a = sshAuthLabel(sum.auth[0]);
@@ -809,7 +811,7 @@ function renderTable() {
   }
   const items = groupDisplayItems(state.events);
   items.forEach(item => {
-    if (item.kind === 'ssh-session') {
+    if (item.kind === 'session') {
       appendSessionRow(item);
       state.renderedSessions++;
     } else {
@@ -821,7 +823,7 @@ function renderTable() {
 function setShownStatus() {
   let extra = '';
   if (state.groupSSH && !state.aggregate && state.renderedSessions) {
-    extra = ' · ' + state.renderedSessions + ' SSH session' + (state.renderedSessions === 1 ? '' : 's');
+    extra = ' · ' + state.renderedSessions + ' session' + (state.renderedSessions === 1 ? '' : 's');
   }
   setStatus('Showing ' + state.events.length + ' events' + extra + (state.hasMore ? ' (more available)' : '') + ' · updated ' + new Date().toLocaleTimeString());
 }

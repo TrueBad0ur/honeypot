@@ -586,6 +586,8 @@ func TestViewerSessionEndpoint(t *testing.T) {
 		{Time: base, Service: "ssh", RemoteIP: "1.2.3.4", Protocol: "ssh", Method: "handshake", ConnID: "conn1", Path: "ssh", Body: "SSH-2.0-Go"},
 		{Time: base + 1, Service: "ssh", RemoteIP: "1.2.3.4", Protocol: "ssh", Method: "password", ConnID: "conn1", Path: "admin", Body: "root@123", Extra: map[string]string{"session_id": "sid1"}},
 		{Time: base + 2, Service: "ssh", RemoteIP: "1.2.3.4", Protocol: "ssh", Method: "command", ConnID: "conn1", Path: "uptime", Extra: map[string]string{"session_id": "sid1"}},
+		{Time: base + 3, Service: "telnet", RemoteIP: "1.2.3.5", Protocol: "telnet", Method: "password", ConnID: "tel1", Path: "root", Body: "secret", Extra: map[string]string{"session_id": "tel1", "hostname": "box"}},
+		{Time: base + 4, Service: "telnet", RemoteIP: "1.2.3.5", Protocol: "telnet", Method: "command", ConnID: "tel1", Path: "id", Extra: map[string]string{"session_id": "tel1", "hostname": "box"}},
 	} {
 		if err := log.Write(ev); err != nil {
 			t.Fatal(err)
@@ -609,5 +611,20 @@ func TestViewerSessionEndpoint(t *testing.T) {
 	}
 	if rec := authedGet(handler, "/api/session", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("missing params = %d", rec.Code)
+	}
+	rec = authedGet(handler, "/api/session?service=telnet&sid=tel1&around="+strconv.FormatInt(base+4, 10), "")
+	if rec.Code != 200 {
+		t.Fatalf("telnet session status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	payload = struct {
+		Events []servicelog.Event `json:"events"`
+		Count  int                `json:"count"`
+	}{}
+	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Count != 2 || len(payload.Events) != 2 ||
+		payload.Events[0].Service != "telnet" || payload.Events[0].Method != "password" || payload.Events[1].Path != "id" {
+		t.Fatalf("telnet session payload = %+v", payload)
 	}
 }
