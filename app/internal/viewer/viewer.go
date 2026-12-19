@@ -342,7 +342,13 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sid or conn is required", http.StatusBadRequest)
 		return
 	}
-	events, err := s.cfg.Log.SessionEvents(service, sid, conn)
+	var around int64
+	if v := strings.TrimSpace(q.Get("around")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			around = n
+		}
+	}
+	events, err := s.cfg.Log.SessionEvents(service, sid, conn, around)
 	if err != nil {
 		http.Error(w, "failed to read session events", http.StatusInternalServerError)
 		return

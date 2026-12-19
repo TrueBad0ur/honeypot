@@ -530,6 +530,7 @@ function fetchSessionEvents(g) {
   params.set('service', 'ssh');
   if (g.sid) params.set('sid', g.sid);
   if (g.conn) params.set('conn', g.conn);
+  if (g.last) params.set('around', String(g.last));
   g.loading = fetch('/api/session?' + params.toString(), { credentials: 'same-origin', cache: 'no-store' })
     .then(res => {
       if (!res.ok) throw new Error('HTTP ' + res.status);

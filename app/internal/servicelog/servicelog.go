@@ -2,6 +2,7 @@ package servicelog
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
@@ -335,6 +336,77 @@ func scanFile(path string, fn func(Event) bool) error {
 	return sc.Err()
 }
 
+// scanFileReverse reads a JSONL file from the end, invoking fn newest-line first.
+// Returning false from fn stops the scan early.
+func scanFileReverse(path string, fn func(Event) bool) error {
+	fh, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer fh.Close()
+	fi, err := fh.Stat()
+	if err != nil {
+		return err
+	}
+	size := fi.Size()
+	if size == 0 {
+		return nil
+	}
+	const chunkSize = 64 << 10
+	var buf []byte
+	offset := size
+	stopped := false
+	handle := func(line []byte) bool {
+		line = bytes.TrimRight(line, "\r")
+		if len(line) == 0 {
+			return true
+		}
+		var ev Event
+		if err := json.Unmarshal(line, &ev); err != nil {
+			return true
+		}
+		if !fn(ev) {
+			stopped = true
+			return false
+		}
+		return true
+	}
+	for offset > 0 && !stopped {
+		n := int64(chunkSize)
+		if n > offset {
+			n = offset
+		}
+		offset -= n
+		chunk := make([]byte, n)
+		if _, err := fh.ReadAt(chunk, offset); err != nil {
+			return err
+		}
+		if len(buf) > 0 {
+			buf = append(chunk, buf...)
+		} else {
+			buf = chunk
+		}
+		for !stopped {
+			idx := bytes.LastIndexByte(buf, '\n')
+			if idx < 0 {
+				break
+			}
+			line := buf[idx+1:]
+			buf = buf[:idx]
+			if !handle(line) {
+				break
+			}
+		}
+	}
+	if !stopped && len(buf) > 0 {
+		handle(buf)
+	}
+	return nil
+}
+
 func (l *Log) selectedService(f Filter) string {
 	if f.Service == "" || f.Service == "all" {
 		return ""
@@ -390,18 +462,22 @@ func (l *Log) Query(f Filter) ([]Event, error) {
 	}
 	var result []Event
 	for _, day := range days {
-		for _, path := range l.dayFiles(day, svc) {
-			_ = scanFile(path, func(ev Event) bool {
+		files := l.dayFiles(day, svc)
+		dayEvents := make([]Event, 0, rawNeed)
+		for _, path := range files {
+			count := 0
+			_ = scanFileReverse(path, func(ev Event) bool {
 				if f.matches(ev) {
-					result = append(result, ev)
-					if len(result) > rawNeed*2 {
-						sort.SliceStable(result, func(i, j int) bool { return result[i].Time > result[j].Time })
-						result = result[:rawNeed]
+					dayEvents = append(dayEvents, ev)
+					count++
+					if count >= rawNeed {
+						return false
 					}
 				}
 				return true
 			})
 		}
+		result = append(result, dayEvents...)
 		sort.SliceStable(result, func(i, j int) bool { return result[i].Time > result[j].Time })
 		if len(result) > rawNeed {
 			result = result[:rawNeed]
@@ -485,31 +561,135 @@ func (l *Log) Stream(f Filter, fn func(Event) error) error {
 }
 
 // SessionEvents returns all events for one SSH session/connection ordered chronologically.
-func (l *Log) SessionEvents(service, sessionID, connID string) ([]Event, error) {
+func (l *Log) SessionEvents(service, sessionID, connID string, around int64) ([]Event, error) {
 	svc := ""
 	if service != "" && service != "all" {
 		svc = safeService(service)
 	}
-	days, err := l.dateDirs("", "")
+	fromDate, toDate := "", ""
+	if around > 0 {
+		fromDate = time.Unix(around-7200, 0).UTC().Format("2006-01-02")
+		toDate = time.Unix(around+3600, 0).UTC().Format("2006-01-02")
+	}
+	days, err := l.dateDirs(fromDate, toDate)
 	if err != nil {
 		return nil, err
 	}
 	var result []Event
-	for i := len(days) - 1; i >= 0; i-- {
-		for _, path := range l.dayFiles(days[i], svc) {
-			if err := scanFile(path, func(ev Event) bool {
+	found := false
+	var newestMatch int64
+	stopped := false
+	for _, day := range days {
+		if stopped {
+			break
+		}
+		for _, path := range l.dayFiles(day, svc) {
+			if err := scanFileReverse(path, func(ev Event) bool {
+				if found && ev.Time < newestMatch-3600 {
+					stopped = true
+					return false
+				}
 				if (sessionID != "" && ev.Extra["session_id"] == sessionID) ||
 					(connID != "" && ev.ConnID == connID) {
 					result = append(result, ev)
+					if !found {
+						found = true
+						newestMatch = ev.Time
+					}
 				}
 				return true
 			}); err != nil {
 				return nil, err
 			}
+			if stopped {
+				break
+			}
 		}
 	}
 	sort.SliceStable(result, func(i, j int) bool { return result[i].Time < result[j].Time })
 	return result, nil
+}
+
+// statsLightEvent captures only the fields needed for unfiltered/basic stats.
+type statsLightEvent struct {
+	Time      int64  `json:"time"`
+	Service   string `json:"service"`
+	RemoteIP  string `json:"remote_ip"`
+	Country   string `json:"country"`
+	Status    int    `json:"status"`
+	Method    string `json:"method"`
+	Artifacts []struct {
+		Type string `json:"type"`
+	} `json:"artifacts"`
+}
+
+func scanFileStatsLight(path string, fn func(statsLightEvent) bool) error {
+	fh, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer fh.Close()
+	sc := bufio.NewScanner(fh)
+	sc.Buffer(make([]byte, 64<<10), 2<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var ev statsLightEvent
+		if err := json.Unmarshal(line, &ev); err != nil {
+			continue
+		}
+		if !fn(ev) {
+			return nil
+		}
+	}
+	return sc.Err()
+}
+
+func (f Filter) matchesStatsLight(ev statsLightEvent) bool {
+	svc := f.Service
+	if svc == "" || svc == "all" {
+		svc = ""
+	}
+	if svc != "" && ev.Service != svc {
+		return false
+	}
+	if f.From > 0 && ev.Time < f.From {
+		return false
+	}
+	if f.To > 0 && ev.Time > f.To {
+		return false
+	}
+	if f.IP != "" && !strings.Contains(ev.RemoteIP, f.IP) {
+		return false
+	}
+	if f.Country != "" && !strings.EqualFold(ev.Country, f.Country) {
+		return false
+	}
+	if f.Status != 0 && ev.Status != f.Status {
+		return false
+	}
+	if f.Method != "" && !strings.EqualFold(ev.Method, f.Method) &&
+		!strings.Contains(strings.ToLower(ev.Method), strings.ToLower(f.Method)) {
+		return false
+	}
+	if f.ArtifactType != "" {
+		found := false
+		for _, a := range ev.Artifacts {
+			if strings.EqualFold(a.Type, f.ArtifactType) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // Stats aggregates counts across all matching events.
@@ -542,8 +722,32 @@ func (l *Log) Stats(f Filter) (*StatsResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	light := f.UserAgent == "" && f.Extra == "" && f.Q == ""
 	for _, day := range days {
 		for _, path := range l.dayFiles(day, svc) {
+			if light {
+				if err := scanFileStatsLight(path, func(ev statsLightEvent) bool {
+					if !f.matchesStatsLight(ev) {
+						return true
+					}
+					res.Total++
+					res.ByService[ev.Service]++
+					res.ByDay[dateDir(ev.Time)]++
+					if ev.Country != "" {
+						res.ByCountry[ev.Country]++
+					}
+					if ev.RemoteIP != "" {
+						ipCounts[ev.RemoteIP]++
+					}
+					for _, a := range ev.Artifacts {
+						res.ArtifactTypes[a.Type]++
+					}
+					return true
+				}); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if err := scanFile(path, func(ev Event) bool {
 				if !f.matches(ev) {
 					return true

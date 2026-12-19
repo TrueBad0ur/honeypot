@@ -1,8 +1,10 @@
 package servicelog
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,16 +33,51 @@ func TestSessionEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := l.SessionEvents("ssh", "sid1", "conn1")
+	got, err := l.SessionEvents("ssh", "sid1", "conn1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 3 || got[0].Method != "handshake" || got[1].Method != "password" || got[2].Path != "uname" {
 		t.Fatalf("session events = %+v", got)
 	}
-	got, err = l.SessionEvents("ssh", "sid2", "")
+	got, err = l.SessionEvents("ssh", "sid2", "", 0)
 	if err != nil || len(got) != 1 || got[0].Path != "other" {
 		t.Fatalf("sid2 events = %+v err=%v", got, err)
+	}
+}
+
+func TestQueryReverseLargeFile(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2021, 1, 15, 10, 0, 0, 0, time.UTC).Unix()
+	pad := strings.Repeat("x", 96)
+	for i := 0; i < 2000; i++ {
+		if err := l.Write(Event{
+			Time:     base + int64(i),
+			Service:  "ssh",
+			RemoteIP: "1.2.3.4",
+			Method:   "command",
+			Path:     fmt.Sprintf("cmd-%04d %s", i, pad),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := l.Query(Filter{Service: "ssh", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 10 || got[0].Time != base+1999 || got[9].Time != base+1990 {
+		t.Fatalf("newest 10 = %d events, first=%d last=%d", len(got), got[0].Time, got[len(got)-1].Time)
+	}
+	more, err := l.Query(Filter{Service: "ssh", Limit: 5, Offset: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(more) != 5 || more[0].Time != base+1989 || more[4].Time != base+1985 {
+		t.Fatalf("offset 10 = %d events, first=%d last=%d", len(more), more[0].Time, more[len(more)-1].Time)
 	}
 }
 
