@@ -406,7 +406,7 @@ function pathCell(ev) {
     if (isSSHAuthMethod(ev.method)) {
       const a = sshAuthLabel(ev);
       td.appendChild(el('div', 'user: ' + a.user));
-      td.appendChild(el('div', a.method + (a.creds ? ' · ' + a.creds : ''), 'muted small'));
+      td.appendChild(el('div', a.creds || a.method, 'muted small'));
       return td;
     }
     if (ev.method === 'upload') {
@@ -431,7 +431,7 @@ function sshAuthLabel(ev) {
   const user = ev.path || ex.username || '—';
   let creds = '';
   if (ev.method === 'password') creds = ev.body ? 'password: ' + ev.body : '';
-  else if (ev.method === 'publickey') creds = 'key: ' + (ex.public_key_fingerprint || ex.public_key || '(offered)');
+  else if (ev.method === 'publickey') creds = 'public key: ' + (ex.public_key_fingerprint || ex.public_key || '(offered)');
   else if (ev.method === 'keyboard-interactive') creds = ev.body ? 'answers: ' + ev.body : '';
   return { method: method, user: user, creds: creds };
 }
@@ -575,7 +575,7 @@ function sessionSummaryBlock(g, events) {
   };
   if (s.auth.length) {
     const a = sshAuthLabel(s.auth[0]);
-    chip('login', a.method + ' · ' + a.user + (s.auth.length > 1 ? ' (+' + (s.auth.length - 1) + ')' : ''));
+    chip('login', a.user + ' (' + a.method + ')' + (s.auth.length > 1 ? ' +' + (s.auth.length - 1) + ' more' : ''));
   } else {
     chip('login', 'no login attempt');
   }
@@ -631,9 +631,10 @@ function timelineRow(ev, commandNumber) {
     const a = sshAuthLabel(ev);
     const row = el('div', null, 'term-cmd');
     row.appendChild(el('span', 'login', 'term-kind login'));
-    row.appendChild(el('span', a.method + ' · ' + a.user + (a.creds ? ' · ' + a.creds : ''), 'term-cmd-text'));
+    row.appendChild(el('span', 'user: ' + a.user + ' (' + a.method + ')', 'term-cmd-text'));
     main.appendChild(row);
-    if (ex.public_key) main.appendChild(el('pre', ex.public_key, 'term-out'));
+    if (a.creds) main.appendChild(el('pre', a.creds, 'term-out'));
+    if (ev.method === 'publickey' && ex.public_key) main.appendChild(el('pre', ex.public_key, 'term-out'));
     if (ev.artifacts && ev.artifacts.length) main.appendChild(artifactsBlock(ev.artifacts));
   } else if (ev.method === 'handshake') {
     const row = el('div', null, 'term-cmd');
@@ -720,8 +721,8 @@ function appendSessionRow(g) {
   let authSub = 'no login attempt';
   if (sum.auth.length) {
     const a = sshAuthLabel(sum.auth[0]);
-    authSub = a.method + ' login · ' + a.user;
-    if (sum.auth.length > 1) authSub += ' (+' + (sum.auth.length - 1) + ')';
+    authSub = 'login: ' + a.user + ' (' + a.method + ')';
+    if (sum.auth.length > 1) authSub += ' +' + (sum.auth.length - 1) + ' more';
   } else if (sum.handshake) {
     authSub = 'handshake only · no login attempt';
   }
