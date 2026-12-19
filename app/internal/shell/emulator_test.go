@@ -121,6 +121,12 @@ func TestEmulateCommand(t *testing.T) {
 	if got := EmulateCommand(`nvidia-smi -q | grep "Product Name"`, "bot", "box", nvidia); !strings.Contains(got, "Product Name") || !strings.Contains(got, "A100-SXM4-80GB") {
 		t.Errorf("nvidia product name = %q", got)
 	}
+	if got := EmulateCommand(`nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}' | grep . -c`, "bot", "box", nvidia); strings.TrimSpace(got) != "2" {
+		t.Errorf("nvidia product count = %q", got)
+	}
+	if got := EmulateCommand("nvidia-smi -L", "bot", "box", nvidia); strings.Count(got, "GPU ") != 2 {
+		t.Errorf("nvidia list = %q", got)
+	}
 	if got := EmulateCommand(`lspci | egrep VGA | grep Radeon | wc -l | head -c 1`, "bot", "box", p); got != "1" {
 		t.Errorf("radeon detection = %q", got)
 	}

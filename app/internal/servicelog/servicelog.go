@@ -610,6 +610,11 @@ func (l *Log) SessionEvents(service, sessionID, connID string, around int64) ([]
 			}
 		}
 	}
+	// Reverse scan returns the newest line first; reverse it back so events
+	// sharing the same Unix second keep their original log order.
+	for i, j := 0, len(result)-1; i < j; i, j = i+1, j-1 {
+		result[i], result[j] = result[j], result[i]
+	}
 	sort.SliceStable(result, func(i, j int) bool { return result[i].Time < result[j].Time })
 	return result, nil
 }

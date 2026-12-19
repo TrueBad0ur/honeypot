@@ -46,6 +46,34 @@ func TestSessionEvents(t *testing.T) {
 	}
 }
 
+func TestSessionEventsSameSecondOrder(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2021, 1, 15, 10, 0, 0, 0, time.UTC).Unix()
+	events := []Event{
+		{Time: base, Service: "ssh", RemoteIP: "1.2.3.4", Method: "handshake", ConnID: "conn1", Body: "SSH-2.0-Go"},
+		{Time: base, Service: "ssh", RemoteIP: "1.2.3.4", Method: "password", Path: "root", ConnID: "conn1", Extra: map[string]string{"session_id": "sid1"}},
+		{Time: base, Service: "ssh", RemoteIP: "1.2.3.4", Method: "command", Path: "uname", ConnID: "conn1", Extra: map[string]string{"session_id": "sid1"}},
+		{Time: base, Service: "ssh", RemoteIP: "1.2.3.4", Method: "command", Path: "uptime", ConnID: "conn1", Extra: map[string]string{"session_id": "sid1"}},
+	}
+	for _, ev := range events {
+		if err := l.Write(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := l.SessionEvents("ssh", "sid1", "conn1", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[0].Method != "handshake" || got[1].Method != "password" ||
+		got[2].Path != "uname" || got[3].Path != "uptime" {
+		t.Fatalf("same-second session order = %+v", got)
+	}
+}
+
 func TestQueryReverseLargeFile(t *testing.T) {
 	dir := t.TempDir()
 	l, err := Open(dir)

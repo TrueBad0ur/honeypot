@@ -1828,19 +1828,39 @@ func nvidiaOutput(rest string, p Persona) string {
 		return "bash: nvidia-smi: command not found\n"
 	}
 	if strings.Contains(rest, "-L") || strings.Contains(rest, "list-gpus") {
-		return "GPU 0: " + p.GPUModel + " (UUID: GPU-12345678-1234-1234-1234-123456789abc)\n"
+		return "GPU 0: " + p.GPUModel + " (UUID: GPU-12345678-1234-1234-1234-123456789abc)\n" +
+			"GPU 1: " + p.GPUModel + " (UUID: GPU-abcdef01-2345-6789-abcd-ef0123456789)\n"
 	}
 	if strings.Contains(rest, "query-gpu") {
-		return p.GPUModel + "\n"
+		return p.GPUModel + "\n" + p.GPUModel + "\n"
 	}
 	if strings.Contains(rest, "grep . -c") || (strings.Contains(rest, "Product Name") && strings.Contains(rest, "-c")) {
-		return "1\n"
+		return "2\n"
 	}
 	brand := "GeForce"
-	if strings.Contains(p.GPUModel, "Tesla") {
+	memMiB := 8192
+	switch {
+	case strings.Contains(p.GPUModel, "A100"):
+		brand = "A100"
+		memMiB = 81920
+	case strings.Contains(p.GPUModel, "H100"):
+		brand = "H100"
+		memMiB = 81920
+	case strings.Contains(p.GPUModel, "Tesla"):
 		brand = "Tesla"
 	}
-	return "==============NVSMI LOG==============\nTimestamp                           Sat Dec 19 01:00:00 2026\nDriver Version: 535.129.03       CUDA Version: 12.2\nAttached GPUs                       : 1\nGPU 00000000:01:00.0\n    Product Name                    : " + p.GPUModel + "\n    Product Brand                   : " + brand + "\n    Display Mode                    : Disabled\n    Temperature                     : 42 C\n    Power Draw                      : 34.20 W\n    Memory Usage                    : 512MiB / 8192MiB\n    Utilization                     : GPU 0 %, Memory 2 %\n"
+	gpuBlock := func(addr string) string {
+		return "GPU 00000000:" + addr + "\n" +
+			"    Product Name                    : " + p.GPUModel + "\n" +
+			"    Product Brand                   : " + brand + "\n" +
+			"    Display Mode                    : Disabled\n" +
+			"    Temperature                     : 42 C\n" +
+			"    Power Draw                      : 34.20 W\n" +
+			fmt.Sprintf("    Memory Usage                    : 512MiB / %dMiB\n", memMiB) +
+			"    Utilization                     : GPU 0 %, Memory 2 %\n"
+	}
+	return "==============NVSMI LOG==============\nTimestamp                           Sat Dec 19 01:00:00 2026\nDriver Version: 535.129.03       CUDA Version: 12.2\nAttached GPUs                       : 2\n" +
+		gpuBlock("01:00.0") + gpuBlock("03:00.0")
 }
 
 func isBinaryData(data string) bool {
