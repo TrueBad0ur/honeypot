@@ -804,7 +804,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		}
 		return ""
 	case "exit", "chmod", "chown", "sleep", "ln", "rmdir",
-		"ulimit", "sync", "clear", "kill", "pkill", "wait",
+		"ulimit", "sync", "clear", "kill", "wait",
 		"lsattr", "lockr", "insmod", "rmmod", "modprobe", "sysctl",
 		"swapon", "swapoff", "ufw", "firewall-cmd", "nft", "timedatectl",
 		"hostnamectl", "locale", "stty", "tput", "reset", "reboot", "shutdown",
@@ -818,11 +818,25 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		return ""
 	case "killall":
 		for _, name := range nonFlagArgs(restArgs) {
-			if pidofOutput([]string{name}) == "" {
-				out.WriteString(name + ": no process found\n")
+			if _, ok := s.Processes[name]; ok {
+				delete(s.Processes, name)
+				continue
 			}
+			if isKnownServiceProcess(name) || isRivalMinerProcess(name) {
+				continue
+			}
+			out.WriteString(name + ": no process found\n")
 		}
 		return out.String()
+	case "pkill":
+		for _, pattern := range nonFlagArgs(restArgs) {
+			for name := range s.Processes {
+				if name == pattern || strings.Contains(name, pattern) {
+					delete(s.Processes, name)
+				}
+			}
+		}
+		return ""
 	case "chattr":
 		for _, f := range nonFlagArgs(restArgs) {
 			abs := s.ResolvePath(f)
@@ -841,8 +855,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 			if base == ".bash_history" || base == ".zsh_history" {
 				s.HistoryCleared = true
 			}
-			delete(s.Files, abs)
-			delete(s.Dirs, abs)
+			s.removePath(abs)
 		}
 		return ""
 	case "mkdir":
@@ -945,7 +958,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	case "readlink":
 		out.WriteString(readlinkOutput(restArgs, s))
 	case "pidof":
-		out.WriteString(pidofOutput(restArgs))
+		out.WriteString(s.pidofOutput(restArgs))
 	case "head", "tail":
 		files := nonFlagArgs(restArgs)
 		if len(files) > 0 {
@@ -2394,10 +2407,47 @@ func readlinkOutput(args []string, s *Session) string {
 	return "readlink: " + f + ": No such file or directory\n"
 }
 
-func pidofOutput(args []string) string {
+func (s *Session) removePath(abs string) {
+	if abs == "/" {
+		return
+	}
+	delete(s.Files, abs)
+	delete(s.Dirs, abs)
+	prefix := abs + "/"
+	for f := range s.Files {
+		if strings.HasPrefix(f, prefix) {
+			delete(s.Files, f)
+		}
+	}
+	for d := range s.Dirs {
+		if strings.HasPrefix(d, prefix) {
+			delete(s.Dirs, d)
+		}
+	}
+}
+
+func isKnownServiceProcess(name string) bool {
+	switch name {
+	case "cache", "redis", "nginx", "containerd":
+		return true
+	}
+	return false
+}
+
+func isRivalMinerProcess(name string) bool {
+	switch name {
+	case "Opera", "cnrig", "java", "xmrig":
+		return true
+	}
+	return false
+}
+
+func (s *Session) pidofOutput(args []string) string {
 	for _, a := range nonFlagArgs(args) {
-		switch a {
-		case "cache", "redis", "nginx", "containerd":
+		if pid, ok := s.Processes[a]; ok {
+			return fmt.Sprintf("%d\n", pid)
+		}
+		if isKnownServiceProcess(a) {
 			return "1234\n"
 		}
 	}

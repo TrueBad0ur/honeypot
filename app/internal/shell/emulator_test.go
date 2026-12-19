@@ -8,19 +8,12 @@ import (
 func TestCleanupCommandBehavior(t *testing.T) {
 	p := personas[0]
 	s := NewSession("bot", "box", p)
-	s.WriteFile("/var/tmp/payload", "\x7fELF\x02\x01\x01\x00SIMULATED\n", false)
 	out := s.Emulate(`crontab -r ; chattr -iae /var/tmp/Documents/.diicot ; pkill java ; killall java ; killall cache ; cd /var/tmp && chmod +x payload && ./payload >/dev/null 2>&1 & disown ; history -c ; rm -rf .bash_history ~/.bash_history`)
-	if !strings.Contains(out, "chattr: No such file or directory while trying to stat /var/tmp/Documents/.diicot") {
-		t.Errorf("chattr missing file = %q", out)
-	}
-	if !strings.Contains(out, "java: no process found") {
-		t.Errorf("killall missing process = %q", out)
-	}
-	if strings.Contains(out, "cache: no process found") {
-		t.Errorf("killall known process = %q", out)
-	}
-	if strings.Contains(out, "command not found") {
+	if strings.Contains(out, "chattr:") || strings.Contains(out, "no process found") || strings.Contains(out, "command not found") {
 		t.Errorf("cleanup command = %q", out)
+	}
+	if _, ok := s.Processes["java"]; ok {
+		t.Errorf("java process was not killed: %v", s.Processes)
 	}
 	if s.Cwd != "/var/tmp" {
 		t.Errorf("cleanup cwd = %q", s.Cwd)
@@ -31,6 +24,28 @@ func TestCleanupCommandBehavior(t *testing.T) {
 	}
 	if got := s.Emulate("chattr -iae ~/.ssh/authorized_keys"); got != "" {
 		t.Errorf("chattr existing file = %q", got)
+	}
+	if got := s.Emulate("chattr -iae /var/tmp/missing"); !strings.Contains(got, "No such file or directory while trying to stat /var/tmp/missing") {
+		t.Errorf("chattr missing file = %q", got)
+	}
+	if got := s.Emulate("killall missingproc"); !strings.Contains(got, "missingproc: no process found") {
+		t.Errorf("killall missing process = %q", got)
+	}
+
+	host := NewSession("bot", "box", p)
+	longCleanup := `crontab -r ; chattr -iae ~/.ssh/authorized_keys >/dev/null 2>&1 ; rm -rf /dev/shm/.x /dev/shm/rete* /var/tmp/payload /tmp/.diicot /tmp/kuak ; chattr -iae /var/tmp/Documents/.diicot ; chattr -iae /var/tmp/.update-logs/History ; chattr -iae /var/tmp/.update-logs/Update ; rm -rf /var/tmp/.update-logs /var/tmp/Documents ; mkdir /var/tmp/Documents > /dev/null 2>&1 ; pkill Opera ; rm -rf /var/tmp/Documents /var/tmp/.update-logs ; rm -rf xmrig .diicot .black Opera ; rm -rf .black xmrig.1 ; pkill cnrig ; pkill java ; killall java ; pkill xmrig ; killall cnrig ; killall xmrig ; history -c ; rm -rf .bash_history ~/.bash_history`
+	if got := host.Emulate(longCleanup); got != "" {
+		t.Errorf("long cleanup = %q", got)
+	}
+	for _, path := range []string{"/var/tmp/Documents/.diicot", "/var/tmp/.update-logs/History", "/var/tmp/.update-logs/Update"} {
+		if _, ok := host.ReadFile(path); ok {
+			t.Errorf("rival artifact still present: %s", path)
+		}
+	}
+	for _, name := range []string{"java", "cnrig", "xmrig", "Opera"} {
+		if _, ok := host.Processes[name]; ok {
+			t.Errorf("rival process still present: %s", name)
+		}
 	}
 }
 

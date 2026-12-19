@@ -25,6 +25,7 @@ type Session struct {
 	Env            map[string]string
 	Files          map[string]string
 	Dirs           map[string]bool
+	Processes      map[string]int
 	LastExit       int
 	HistoryCleared bool
 }
@@ -45,6 +46,12 @@ func NewSession(username, hostname string, p Persona) *Session {
 		Home:     home,
 		Files:    map[string]string{},
 		Dirs:     map[string]bool{},
+		Processes: map[string]int{
+			"Opera": 2555,
+			"cnrig": 2333,
+			"java":  2211,
+			"xmrig": 2444,
+		},
 		Env: map[string]string{
 			"USER":     username,
 			"LOGNAME":  username,
@@ -56,7 +63,25 @@ func NewSession(username, hostname string, p Persona) *Session {
 			"LANG":     "C.UTF-8",
 		},
 	}
+	seedRivalMinerArtifacts(s)
 	return s
+}
+
+func seedRivalMinerArtifacts(s *Session) {
+	rivalFiles := []string{
+		"/dev/shm/.x",
+		"/tmp/.diicot",
+		"/tmp/kuak",
+		"/var/tmp/.update-logs/History",
+		"/var/tmp/.update-logs/Update",
+		"/var/tmp/Documents/.diicot",
+		"/var/tmp/payload",
+	}
+	for _, p := range rivalFiles {
+		s.Files[p] = fakeBinaryContent
+	}
+	s.Dirs["/var/tmp/.update-logs"] = true
+	s.Dirs["/var/tmp/Documents"] = true
 }
 
 // Emulate runs a command line against this session state.
