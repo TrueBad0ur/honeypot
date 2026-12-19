@@ -1,0 +1,102 @@
+package services
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"ssh-honeypot/internal/servicelog"
+)
+
+const ollamaModelsJSON = `{"models":[{"name":"llama3:8b","model":"llama3:8b","modified_at":"2026-11-02T10:12:44Z","size":4920753328,"digest":"365c0bd3c000a25d28ddbf732fe1c6add414de7275464c4e4d1c3b5fcb5d8ad1","details":{"parent_model":"","format":"gguf","family":"llama","families":["llama"],"parameter_size":"8.0B","quantization_level":"Q4_0"}},{"name":"qwen2.5:7b","model":"qwen2.5:7b","modified_at":"2026-10-18T08:44:10Z","size":4683075014,"digest":"845dbda0ea48ed749caafd9e603704709f3a5c4e8b14d59a62d2e7c0f8f16c31","details":{"parent_model":"","format":"gguf","family":"qwen2","families":["qwen2"],"parameter_size":"7.6B","quantization_level":"Q4_K_M"}},{"name":"mistral:7b","model":"mistral:7b","modified_at":"2026-09-27T19:03:51Z","size":4113301824,"digest":"f974a74358d6a95c3f2d42f4d0f4f1a9e6f0b4f8b4e8b1f1a1d0c9b8a7f6e5d4","details":{"parent_model":"","format":"gguf","family":"llama","families":["llama"],"parameter_size":"7.2B","quantization_level":"Q4_0"}}]}`
+const ollamaOpenAIModelsJSON = `{"object":"list","data":[{"id":"llama3:8b","object":"model","created":1761989600,"owned_by":"library"},{"id":"qwen2.5:7b","object":"model","created":1760767450,"owned_by":"library"},{"id":"mistral:7b","object":"model","created":1759009431,"owned_by":"library"}]}`
+
+type ollamaRequest struct {
+	Model    string `json:"model"`
+	Prompt   string `json:"prompt"`
+	Stream   bool   `json:"stream"`
+	Messages []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	} `json:"messages"`
+	Name string `json:"name"`
+}
+
+func OllamaHandler(log *servicelog.Log) http.Handler {
+	l := &requestLogger{log: log, service: "ollama", protocol: "http"}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := readBody(r)
+		path := r.URL.Path
+		now := time.Now().UTC().Format(time.RFC3339)
+
+		var req ollamaRequest
+		_ = json.Unmarshal([]byte(body), &req)
+		model := req.Model
+		if model == "" {
+			model = req.Name
+		}
+		if model == "" {
+			model = "llama3:8b"
+		}
+
+		switch {
+		case r.Method == http.MethodGet && path == "/":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "Ollama is running\n", nil)
+		case r.Method == http.MethodGet && path == "/api/version":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"version":"0.5.7"}`, nil)
+		case r.Method == http.MethodGet && path == "/api/tags":
+			respond(w, r, l, body, 200, jsonContentType(r), ollamaModelsJSON, nil)
+		case r.Method == http.MethodGet && path == "/api/ps":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"models":[{"name":"llama3:8b","model":"llama3:8b","size":4920753328,"digest":"365c0bd3c000a25d28ddbf732fe1c6add414de7275464c4e4d1c3b5fcb5d8ad1","details":{"family":"llama","parameter_size":"8.0B","quantization_level":"Q4_0"},"expires_at":"2026-12-19T12:00:00Z","size_vram":4920753328}]}`, nil)
+		case r.Method == http.MethodGet && path == "/v1/models":
+			respond(w, r, l, body, 200, jsonContentType(r), ollamaOpenAIModelsJSON, nil)
+		case r.Method == http.MethodPost && path == "/api/generate":
+			if req.Stream || wantsStream(r, body) {
+				nd := fmt.Sprintf("{\"model\":%q,\"created_at\":%q,\"response\":\"Just a simulated model response.\",\"done\":false}\n{\"model\":%q,\"created_at\":%q,\"response\":\"\",\"done\":true,\"total_duration\":812345678,\"load_duration\":12345678,\"prompt_eval_count\":12,\"eval_count\":24}\n", model, now, model, now)
+				respond(w, r, l, body, 200, "application/x-ndjson", nd, nil)
+				return
+			}
+			resp := fmt.Sprintf(`{"model":%q,"created_at":%q,"response":"Just a simulated model response.","done":true,"done_reason":"stop","context":[1,2,3],"total_duration":812345678,"load_duration":12345678,"prompt_eval_count":12,"eval_count":24}`, model, now)
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+		case r.Method == http.MethodPost && path == "/api/chat":
+			content := "I'm a simulated model and cannot execute commands."
+			if len(req.Messages) > 0 {
+				content = "Simulated reply to: " + truncatePreview(req.Messages[len(req.Messages)-1].Content, 120)
+			}
+			if req.Stream || wantsStream(r, body) {
+				nd := fmt.Sprintf("{\"model\":%q,\"created_at\":%q,\"message\":{\"role\":\"assistant\",\"content\":%q},\"done\":false}\n{\"model\":%q,\"created_at\":%q,\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true}\n", model, now, content, model, now)
+				respond(w, r, l, body, 200, "application/x-ndjson", nd, nil)
+				return
+			}
+			resp := fmt.Sprintf(`{"model":%q,"created_at":%q,"message":{"role":"assistant","content":%q},"done":true,"done_reason":"stop"}`, model, now, content)
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+		case r.Method == http.MethodPost && path == "/v1/chat/completions":
+			resp := fmt.Sprintf(`{"id":"chatcmpl-simulated","object":"chat.completion","created":%d,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"Simulated completion."},"finish_reason":"stop"}],"usage":{"prompt_tokens":16,"completion_tokens":8,"total_tokens":24}}`, time.Now().Unix(), model)
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+		case r.Method == http.MethodPost && path == "/api/pull":
+			name := model
+			nd := fmt.Sprintf("{\"status\":\"pulling manifest\"}\n{\"status\":\"pulling %s\",\"digest\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"total\":4683075014,\"completed\":4683075014}\n{\"status\":\"verifying sha256 digest\"}\n{\"status\":\"writing manifest\"}\n{\"status\":\"success\"}\n", name)
+			respond(w, r, l, body, 200, "application/x-ndjson", nd, nil)
+		case r.Method == http.MethodPost && path == "/api/show":
+			resp := fmt.Sprintf(`{"modelfile":"FROM %s\n","parameters":"stop \\\"<|endoftext|>\\\"","template":"{{ .Prompt }}","details":{"format":"gguf","family":"llama","parameter_size":"8.0B","quantization_level":"Q4_0"}}`, model)
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+		case r.Method == http.MethodDelete && path == "/api/delete":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "", nil)
+		case r.Method == http.MethodGet && path == "/api/version/":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"version":"0.5.7"}`, nil)
+		default:
+			respond(w, r, l, body, 404, "text/plain; charset=utf-8", "404 page not found\n", nil)
+		}
+	})
+}
+
+func truncatePreview(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
+
+var _ = strings.TrimSpace

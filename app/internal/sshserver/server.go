@@ -22,6 +22,7 @@ import (
 
 	"ssh-honeypot/internal/config"
 	"ssh-honeypot/internal/loot"
+	"ssh-honeypot/internal/servicelog"
 	"ssh-honeypot/internal/shell"
 	"ssh-honeypot/internal/store"
 )
@@ -35,16 +36,17 @@ const (
 type Server struct {
 	cfg   config.Config
 	store *store.Store
+	log   *servicelog.Log
 	ssh   *ssh.Server
 	wg    sync.WaitGroup
 }
 
-func New(cfg config.Config, st *store.Store) (*Server, error) {
+func New(cfg config.Config, st *store.Store, svcLog *servicelog.Log) (*Server, error) {
 	signer, err := loadOrCreateHostKey(cfg.KeyPath)
 	if err != nil {
 		return nil, err
 	}
-	srv := &Server{cfg: cfg, store: st}
+	srv := &Server{cfg: cfg, store: st, log: svcLog}
 	srv.ssh = &ssh.Server{
 		Addr:                       net.JoinHostPort(cfg.Host.String(), strconv.Itoa(int(cfg.Port))),
 		Version:                    cfg.Fingerprint,
@@ -126,6 +128,36 @@ func (s *Server) ensureSession(ctx ssh.Context, authMethod string) (string, stri
 	return sid, ip
 }
 
+func (s *Server) logAuthEvent(ctx ssh.Context, method, body, pubKey string) {
+	if s.log == nil {
+		return
+	}
+	ip, port := remoteHostPort(ctx.RemoteAddr())
+	ev := servicelog.Event{
+		Time:       time.Now().Unix(),
+		Service:    "ssh",
+		RemoteIP:   ip,
+		RemotePort: port,
+		Protocol:   "ssh",
+		Method:     method,
+		Path:       ctx.User(),
+		Status:     200,
+		Body:       body,
+		Extra: map[string]string{
+			"session_id":     ctx.SessionID(),
+			"client_version": ctx.ClientVersion(),
+			"auth_method":    method,
+		},
+	}
+	if pubKey != "" {
+		ev.Headers = map[string]string{"public_key": pubKey}
+	}
+	ev.Artifacts = loot.Extract(body + " " + ctx.User())
+	if err := s.log.Write(ev); err != nil {
+		log.Println("service log:", err)
+	}
+}
+
 func (s *Server) passwordHandler(ctx ssh.Context, password string) bool {
 	sid, ip := s.ensureSession(ctx, "password")
 	err := s.store.LogLogin(store.Login{
@@ -140,24 +172,27 @@ func (s *Server) passwordHandler(ctx ssh.Context, password string) bool {
 	if err != nil {
 		log.Println("log login:", err)
 	}
+	s.logAuthEvent(ctx, "password", password, "")
 	return true
 }
 
 func (s *Server) publicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 	sid, ip := s.ensureSession(ctx, "publickey")
+	pub := strings.TrimSpace(string(gossh.MarshalAuthorizedKey(key)))
 	err := s.store.LogLogin(store.Login{
 		SessionID:            sid,
 		Username:             ctx.User(),
 		RemoteIP:             ip,
 		RemoteVersion:        ctx.ClientVersion(),
 		AuthMethod:           "publickey",
-		PublicKey:            strings.TrimSpace(string(gossh.MarshalAuthorizedKey(key))),
+		PublicKey:            pub,
 		PublicKeyFingerprint: gossh.FingerprintSHA256(key),
 		Timestamp:            time.Now().Unix(),
 	})
 	if err != nil {
 		log.Println("log login:", err)
 	}
+	s.logAuthEvent(ctx, "publickey", gossh.FingerprintSHA256(key), pub)
 	return true
 }
 
@@ -176,6 +211,7 @@ func (s *Server) keyboardInteractiveHandler(ctx ssh.Context, challenger gossh.Ke
 	if err != nil {
 		log.Println("log login:", err)
 	}
+	s.logAuthEvent(ctx, "keyboard-interactive", strings.Join(answers, "\n"), "")
 	return true
 }
 
@@ -184,16 +220,39 @@ func (s *Server) logCommand(sess ssh.Session, command, response string) {
 		return
 	}
 	sid := sess.Context().SessionID()
+	ts := time.Now().Unix()
 	err := s.store.LogCommand(store.Command{
 		SessionID: sid,
 		Username:  sess.User(),
 		RemoteIP:  remoteIP(sess.RemoteAddr()),
 		Command:   command,
 		Response:  response,
-		Timestamp: time.Now().Unix(),
+		Timestamp: ts,
 	})
 	if err != nil {
 		log.Println("log command:", err)
+	}
+	if s.log != nil {
+		ip, port := remoteHostPort(sess.RemoteAddr())
+		if err := s.log.Write(servicelog.Event{
+			Time:       ts,
+			Service:    "ssh",
+			RemoteIP:   ip,
+			RemotePort: port,
+			Protocol:   "ssh",
+			Method:     "command",
+			Path:       command,
+			Status:     200,
+			Body:       command,
+			Response:   response,
+			Artifacts:  loot.Extract(command),
+			Extra: map[string]string{
+				"username":   sess.User(),
+				"session_id": sid,
+			},
+		}); err != nil {
+			log.Println("service log:", err)
+		}
 	}
 }
 

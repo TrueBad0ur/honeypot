@@ -6,9 +6,19 @@ services:
     restart: unless-stopped
     ports:
       - "22:2222"
+      - "11434:11434"
+      - "2375:2375"
+      - "8080:8080"
+      - "6443:6443"
+      - "10250:10250"
+      - "5:8443"
     volumes:
       - ./app/db:/project/db
       - ./app/keys:/project/keys
+      - ./app/logs:/project/logs
+    environment:
+      VIEWER_USER: ${VIEWER_USER:-admin}
+      VIEWER_PASSWORD: ${VIEWER_PASSWORD:?set VIEWER_PASSWORD in .env}
     healthcheck:
       test: ["CMD-SHELL", "nc -w 1 127.0.0.1 2222 < /dev/null"]
       interval: 30s

@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SSH Honeypot — Logs</title>
+<style>
+  :root { color-scheme: dark light; --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f6f8fa; --panel:#ffffff; --border:#d0d7de; --fg:#1f2328; --muted:#656d76; --accent:#0969da; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--bg); color:var(--fg); }
+  header { padding:14px 18px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+  h1 { font-size:16px; margin:0; font-weight:600; }
+  .badge { font-size:11px; padding:2px 7px; border:1px solid var(--border); border-radius:999px; color:var(--muted); }
+  .filters { display:flex; flex-wrap:wrap; gap:10px; align-items:end; padding:12px 18px; border-bottom:1px solid var(--border); background:var(--panel); }
+  .filters label { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); }
+  input, select, button { background:var(--bg); color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:5px 8px; font:inherit; }
+  button { cursor:pointer; background:var(--accent); color:#fff; border-color:transparent; }
+  button.secondary { background:var(--panel); color:var(--fg); border-color:var(--border); }
+  .status { padding:8px 18px; color:var(--muted); font-size:12px; }
+  .table-wrap { overflow:auto; padding:0 18px 24px; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { position:sticky; top:0; background:var(--panel); z-index:1; white-space:nowrap; }
+  td.time, td.mono { white-space:nowrap; }
+  td.path { max-width:520px; word-break:break-all; }
+  .svc { font-weight:600; }
+  .svc-ssh { color:#d2a8ff; } .svc-ollama { color:#3fb950; } .svc-docker { color:#58a6ff; } .svc-jenkins { color:#f0883e; } .svc-kubernetes { color:#79c0ff; }
+  details summary { cursor:pointer; color:var(--accent); }
+  pre { margin:6px 0 0; padding:8px; background:var(--panel); border:1px solid var(--border); border-radius:6px; white-space:pre-wrap; word-break:break-all; max-height:320px; overflow:auto; }
+  .tag { display:inline-block; margin:2px 4px 0 0; padding:1px 6px; border:1px solid var(--border); border-radius:4px; font-size:11px; color:var(--muted); }
+  .empty { padding:24px; color:var(--muted); text-align:center; }
+  .checkbox { flex-direction:row !important; align-items:center; gap:6px !important; padding-bottom:6px; }
+  .checkbox input { padding:0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Honeypot logs</h1>
+  <span class="badge">HTTPS</span>
+  <span class="badge">SSH · Ollama · Docker · Jenkins · Kubernetes</span>
+</header>
+
+<div class="filters">
+  <label>Service
+    <select id="f-service">
+      <option value="all">All</option>
+      <option value="ssh">SSH</option>
+      <option value="ollama">Ollama</option>
+      <option value="docker">Docker API</option>
+      <option value="jenkins">Jenkins</option>
+      <option value="kubernetes">Kubernetes</option>
+    </select>
+  </label>
+  <label>From
+    <input id="f-from" type="datetime-local">
+  </label>
+  <label>To
+    <input id="f-to" type="datetime-local">
+  </label>
+  <label>IP
+    <input id="f-ip" type="text" placeholder="1.2.3.4">
+  </label>
+  <label>Search
+    <input id="f-q" type="text" placeholder="path, command, body...">
+  </label>
+  <label>Limit
+    <select id="f-limit">
+      <option>100</option>
+      <option selected>500</option>
+      <option>1000</option>
+      <option>2000</option>
+    </select>
+  </label>
+  <button id="refresh">Refresh</button>
+  <button id="clear" class="secondary">Reset</button>
+  <label class="checkbox"><input id="auto" type="checkbox"> auto 10s</label>
+</div>
+
+<div class="status" id="status">Loading…</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Time</th>
+        <th>Service</th>
+        <th>IP</th>
+        <th>Proto</th>
+        <th>Method</th>
+        <th>Path / Command</th>
+        <th>Status</th>
+        <th>Details</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let loading = false;
+let timer = null;
+
+function toUnix(v) {
+  if (!v) return '';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return '';
+  return Math.floor(d.getTime() / 1000);
+}
+
+function make(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text !== undefined && text !== null) el.textContent = String(text);
+  if (cls) el.className = cls;
+  return el;
+}
+
+function detailsCell(ev) {
+  const wrap = document.createElement('div');
+  const hasBody = ev.body && ev.body.length;
+  const hasResp = ev.response && ev.response.length;
+  const hasHeaders = ev.headers && Object.keys(ev.headers).length;
+  const hasExtra = ev.extra && Object.keys(ev.extra).length;
+  const hasArt = ev.artifacts && ev.artifacts.length;
+  const summaryText = [
+    hasBody ? 'body' : null,
+    hasResp ? 'response' : null,
+    hasHeaders ? 'headers' : null,
+    hasExtra ? 'extra' : null,
+    hasArt ? 'artifacts(' + ev.artifacts.length + ')' : null
+  ].filter(Boolean).join(', ');
+
+  if (!summaryText) {
+    wrap.appendChild(make('span', '—', 'tag'));
+    return wrap;
+  }
+  const det = document.createElement('details');
+  const sum = document.createElement('summary');
+  sum.textContent = summaryText;
+  det.appendChild(sum);
+
+  if (hasArt) {
+    const div = document.createElement('div');
+    div.style.marginTop = '6px';
+    ev.artifacts.forEach(a => div.appendChild(make('span', a.type + ': ' + a.value, 'tag')));
+    det.appendChild(div);
+  }
+  if (hasExtra) {
+    det.appendChild(make('div', 'extra', 'tag'));
+    const pre = make('pre', Object.entries(ev.extra).map(([k, v]) => k + ': ' + v).join('\n'));
+    det.appendChild(pre);
+  }
+  if (hasHeaders) {
+    det.appendChild(make('div', 'headers', 'tag'));
+    const pre = make('pre', Object.entries(ev.headers).map(([k, v]) => k + ': ' + v).join('\n'));
+    det.appendChild(pre);
+  }
+  if (hasBody) {
+    det.appendChild(make('div', 'body', 'tag'));
+    det.appendChild(make('pre', ev.body));
+  }
+  if (hasResp) {
+    det.appendChild(make('div', 'response', 'tag'));
+    const resp = ev.response.length > 20000 ? ev.response.slice(0, 20000) + '\n...[truncated]' : ev.response;
+    det.appendChild(make('pre', resp));
+  }
+  wrap.appendChild(det);
+  return wrap;
+}
+
+function render(events) {
+  const tbody = $('rows');
+  tbody.textContent = '';
+  if (!events.length) {
+    const tr = document.createElement('tr');
+    const td = make('td', 'No events', 'empty');
+    td.colSpan = 8;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+  events.forEach(ev => {
+    const tr = document.createElement('tr');
+    tr.appendChild(make('td', ev.time ? new Date(ev.time * 1000).toLocaleString() : '', 'time'));
+    tr.appendChild(make('td', ev.service || '', 'svc svc-' + (ev.service || '')));
+    tr.appendChild(make('td', (ev.remote_ip || '') + (ev.remote_port ? ':' + ev.remote_port : ''), 'mono'));
+    tr.appendChild(make('td', ev.protocol || '', 'mono'));
+    tr.appendChild(make('td', ev.method || '', 'mono'));
+    tr.appendChild(make('td', ev.path || '', 'path'));
+
+    const stTd = document.createElement('td');
+    if (ev.status) stTd.appendChild(make('span', ev.status, 'tag'));
+    tr.appendChild(stTd);
+
+    const dtTd = document.createElement('td');
+    dtTd.appendChild(detailsCell(ev));
+    tr.appendChild(dtTd);
+    tbody.appendChild(tr);
+  });
+}
+
+async function load() {
+  if (loading) return;
+  loading = true;
+  $('status').textContent = 'Loading…';
+  try {
+    const params = new URLSearchParams();
+    params.set('service', $('f-service').value);
+    const from = toUnix($('f-from').value);
+    const to = toUnix($('f-to').value);
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if ($('f-ip').value.trim()) params.set('ip', $('f-ip').value.trim());
+    if ($('f-q').value.trim()) params.set('q', $('f-q').value.trim());
+    params.set('limit', $('f-limit').value);
+    const res = await fetch('/api/logs?' + params.toString(), { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    render(data.events || []);
+    $('status').textContent = 'Showing ' + (data.count ?? (data.events || []).length) + ' events · updated ' + new Date().toLocaleTimeString();
+  } catch (err) {
+    $('status').textContent = 'Error: ' + err.message;
+  } finally {
+    loading = false;
+  }
+}
+
+function debounce(fn, ms) {
+  let t;
+  return () => { clearTimeout(t); t = setTimeout(fn, ms); };
+}
+
+$('refresh').addEventListener('click', load);
+['f-service', 'f-from', 'f-to', 'f-limit'].forEach(id => $(id).addEventListener('change', load));
+['f-ip', 'f-q'].forEach(id => $(id).addEventListener('input', debounce(load, 350)));
+$('clear').addEventListener('click', () => {
+  $('f-service').value = 'all';
+  $('f-from').value = '';
+  $('f-to').value = '';
+  $('f-ip').value = '';
+  $('f-q').value = '';
+  $('f-limit').value = '500';
+  load();
+});
+$('auto').addEventListener('change', () => {
+  if (timer) { clearInterval(timer); timer = null; }
+  if ($('auto').checked) timer = setInterval(() => { if (!$('auto').checked) return; load(); }, 10000);
+});
+load();
+</script>
+</body>
+</html>

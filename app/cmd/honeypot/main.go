@@ -7,13 +7,17 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/gliderlabs/ssh"
 	"github.com/integrii/flaggy"
 
 	"ssh-honeypot/internal/config"
+	"ssh-honeypot/internal/servicelog"
+	"ssh-honeypot/internal/services"
 	"ssh-honeypot/internal/sshserver"
 	"ssh-honeypot/internal/store"
+	"ssh-honeypot/internal/viewer"
 )
 
 func main() {
@@ -24,6 +28,16 @@ func main() {
 	flaggy.String(&cfg.KeyPath, "k", "key", "Path to private key for SSH server (generated if missing)")
 	flaggy.String(&cfg.Fingerprint, "f", "fingerprint", "SSH Fingerprint, excluding the SSH-2.0- prefix")
 	flaggy.String(&cfg.DBPath, "d", "db", "Path to SQLite database")
+	flaggy.String(&cfg.LogsDir, "", "logs-dir", "Directory for per-service JSONL logs")
+	flaggy.String(&cfg.CertDir, "", "cert-dir", "Directory for self-signed TLS certificates")
+	flaggy.UInt(&cfg.OllamaPort, "", "ollama-port", "Ollama API honeypot port (0 disables)")
+	flaggy.UInt(&cfg.DockerPort, "", "docker-port", "Docker API honeypot port (0 disables)")
+	flaggy.UInt(&cfg.JenkinsPort, "", "jenkins-port", "Jenkins honeypot port (0 disables)")
+	flaggy.UInt(&cfg.KubeAPIPort, "", "kube-api-port", "Kubernetes API honeypot port (0 disables)")
+	flaggy.UInt(&cfg.KubeletPort, "", "kubelet-port", "Kubelet honeypot port (0 disables)")
+	flaggy.UInt(&cfg.ViewerPort, "", "viewer-port", "HTTPS log viewer port (0 disables)")
+	flaggy.String(&cfg.ViewerUser, "", "viewer-user", "HTTPS log viewer basic auth user")
+	flaggy.String(&cfg.ViewerPass, "", "viewer-pass", "HTTPS log viewer basic auth password (or VIEWER_PASSWORD)")
 
 	fakeShellSubcommand := flaggy.NewSubcommand("fakeshell")
 	fakeShellSubcommand.String(&cfg.Hostname, "H", "hostname", "Hostname for fake shell prompt")
@@ -45,15 +59,50 @@ func main() {
 
 	log.SetPrefix("SSH - ")
 
+	if cfg.ViewerPass == "" {
+		log.Fatalln("Viewer password is required: set VIEWER_PASSWORD or --viewer-pass")
+	}
+
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
 		log.Fatalln("Database connection failed:", err)
 	}
 	defer st.Close()
 
-	srv, err := sshserver.New(cfg, st)
+	svcLog, err := servicelog.Open(cfg.LogsDir)
 	if err != nil {
-		log.Fatalln("Server init failed:", err)
+		log.Fatalln("Service log init failed:", err)
+	}
+
+	srv, err := sshserver.New(cfg, st, svcLog)
+	if err != nil {
+		log.Fatalln("SSH server init failed:", err)
+	}
+
+	mgr, err := services.New(cfg, svcLog)
+	if err != nil {
+		log.Fatalln("Services init failed:", err)
+	}
+	if err := mgr.Start(); err != nil {
+		log.Fatalln("Services start failed:", err)
+	}
+
+	var viewerSrv *viewer.Server
+	if cfg.ViewerPort != 0 {
+		viewerSrv, err = viewer.New(viewer.Config{
+			Host:     cfg.Host.String(),
+			Port:     cfg.ViewerPort,
+			User:     cfg.ViewerUser,
+			Password: cfg.ViewerPass,
+			CertDir:  cfg.CertDir,
+			Log:      svcLog,
+		})
+		if err != nil {
+			log.Fatalln("Viewer init failed:", err)
+		}
+		if err := viewerSrv.Start(); err != nil {
+			log.Fatalln("Viewer start failed:", err)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -69,15 +118,30 @@ func main() {
 	select {
 	case err := <-errCh:
 		if err != nil && !errors.Is(err, ssh.ErrServerClosed) {
-			log.Println("Server error:", err)
+			log.Println("SSH server error:", err)
 		}
 	case <-ctx.Done():
-		log.Println("Shutting down...")
-		if err := srv.Close(); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
-			log.Println("Server close:", err)
+	}
+
+	log.Println("Shutting down...")
+	if err := srv.Close(); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
+		log.Println("SSH server close:", err)
+	}
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, ssh.ErrServerClosed) {
+			log.Println("SSH server error:", err)
 		}
-		if err := <-errCh; err != nil && !errors.Is(err, ssh.ErrServerClosed) {
-			log.Println("Server error:", err)
+	case <-time.After(3 * time.Second):
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := mgr.Shutdown(shutdownCtx); err != nil {
+		log.Println("Services shutdown:", err)
+	}
+	if viewerSrv != nil {
+		if err := viewerSrv.Shutdown(shutdownCtx); err != nil {
+			log.Println("Viewer shutdown:", err)
 		}
 	}
 }
