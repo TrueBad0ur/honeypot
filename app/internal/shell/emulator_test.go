@@ -469,6 +469,23 @@ func TestKubeconfigCanaryInShell(t *testing.T) {
 	if got := ks.Emulate("cat /run/secrets/kubernetes.io/serviceaccount/token"); got != canary.KubernetesToken+"\n" {
 		t.Fatalf("serviceaccount token = %q", got)
 	}
+	for _, check := range []struct{ file, want string }{
+		{"/root/.docker/config.json", "185.210.153.154:2375"},
+		{"/root/.netrc", "admin-simulated-token"},
+		{"/root/.git-credentials", "http://admin:admin-simulated-token@185.210.153.154:8080/"},
+		{"/root/.config/litellm/config.yaml", "http://185.210.153.154:4000/v1"},
+		{"/etc/etcd/etcd.conf", "root:" + canary.EtcdToken},
+	} {
+		if got := s.Files[check.file]; !strings.Contains(got, check.want) {
+			t.Fatalf("%s = %q, want %q", check.file, got, check.want)
+		}
+	}
+	if out := s.Emulate("ls -la /root"); !strings.Contains(out, ".docker") || !strings.Contains(out, ".netrc") || !strings.Contains(out, ".config") {
+		t.Fatalf("home ls = %q", out)
+	}
+	if s.Env["DOCKER_HOST"] != "tcp://185.210.153.154:2375" || s.Env["ETCDCTL_USER"] != "root:"+canary.EtcdToken || s.Env["LITELLM_BASE_URL"] != "http://185.210.153.154:4000" {
+		t.Fatalf("canary env = %+v", s.Env)
+	}
 }
 
 func TestSSHPersistenceSession(t *testing.T) {

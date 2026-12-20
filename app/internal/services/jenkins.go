@@ -20,8 +20,6 @@ const jenkinsOpenAPIJSON = `{"openapi":"3.0.0","info":{"title":"Jenkins REST API
 
 const jenkinsEnvFile = "JENKINS_URL=http://127.0.0.1:8080/\nJENKINS_HOME=/var/jenkins_home\nKUBECONFIG=/var/jenkins_home/.kube/config\nJENKINS_ADMIN_TOKEN=admin-simulated-token\nGITHUB_TOKEN=ghp_simulated1234567890abcdef\nTELEGRAM_BOT_TOKEN=123456789:AAH_simulated_bot_token_7f3a9c2e\nOPENAI_API_KEY=sk-simulated-openai-prod-1234567890\nAWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nAWS_SECRET_ACCESS_KEY=simulated-secret-key\n"
 
-const jenkinsGitCredentials = "https://admin:admin-simulated-token@git.example.internal\n"
-
 const jenkinsPasswdFile = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\njenkins:x:1000:1000:Jenkins:/var/jenkins_home:/bin/bash\n"
 
 func jenkinsFormValue(body, key string) string {
@@ -76,6 +74,14 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			if strings.HasSuffix(lowDecoded, "/etc/passwd") || strings.Contains(lowDecoded, "etc/passwd") {
 				extra["traversal"] = "true"
 				respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsPasswdFile, headers, extra)
+				return
+			}
+			if content, ok := canaryFileForPath(decodedPath, canary.RequestHost(r)); ok {
+				if strings.Contains(routePath, "..") {
+					extra["traversal"] = "true"
+				}
+				extra["canary_config"] = "true"
+				respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", content, headers, extra)
 				return
 			}
 		}
@@ -137,11 +143,6 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsEnvFile, headers)
 		case r.Method == http.MethodGet && routePath == "/.git/HEAD":
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "ref: refs/heads/main\n", headers)
-		case r.Method == http.MethodGet && routePath == "/.git-credentials":
-			respond(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsGitCredentials, headers)
-		case r.Method == http.MethodGet && (routePath == "/.kube/config" || routePath == "/var/jenkins_home/.kube/config" || routePath == "/etc/kubernetes/admin.conf"):
-			extra["kubeconfig"] = "true"
-			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", canary.Kubeconfig(canary.RequestHost(r)), headers, extra)
 		case r.Method == http.MethodGet && routePath == "/actuator/health":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"UP","components":{"diskSpace":{"status":"UP"},"jenkins":{"status":"UP","details":{"version":"2.492.1"}}}}`, headers)
 		case r.Method == http.MethodGet && routePath == "/whoAmI/api/json":

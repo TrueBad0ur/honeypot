@@ -127,7 +127,7 @@ func EtcdHandler(log *servicelog.Log) http.Handler {
 
 		switch {
 		case r.Method == http.MethodGet && (p == "/" || p == ""):
-			respond(w, r, l, body, 200, jsonContentType(r), `{"etcdserver":"3.5.15","etcdcluster":"3.5.0","status":"ok","auth":"disabled","endpoints":["http://127.0.0.1:2379"],"keys":["/registry/secrets","/kubeadm/token","/config"],"quota-backend-bytes":2147483648}`, headers)
+			respond(w, r, l, body, 200, jsonContentType(r), `{"etcdserver":"3.5.15","etcdcluster":"3.5.0","status":"ok","auth":"enabled","endpoints":["http://127.0.0.1:2379"],"keys":["/registry/secrets","/kubeadm/token","/config"],"quota-backend-bytes":2147483648}`, headers)
 		case r.Method == http.MethodGet && p == "/version":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"etcdserver":"3.5.15","etcdcluster":"3.5.0"}`, headers)
 		case r.Method == http.MethodGet && (p == "/v2/members" || strings.HasPrefix(p, "/v2/members/")):

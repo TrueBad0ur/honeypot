@@ -64,7 +64,7 @@ Features:
 - expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint
 - export matching events to JSON or CSV
 - viewer login audit: failed/successful Basic Auth attempts logged to `viewer.jsonl`
-- canary panel: shows recent reuse of planted credentials (Kubernetes kubeconfig/service account tokens, Jenkins/GitHub/Telegram/OpenAI tokens, Jupyter/LiteLLM/etcd tokens) on any HTTP service; hits are also recorded as `canary` events
+- canary panel: shows recent reuse of planted credentials (Kubernetes kubeconfig/service account tokens, Docker registry/auth tokens, etcd credentials, Jenkins/GitHub/Telegram/OpenAI tokens, Jupyter/LiteLLM tokens) on any HTTP service; hits are also recorded as `canary` events
 
 ## Running with Docker Compose
 
@@ -92,7 +92,7 @@ docker compose up -d --build
 
 Compose publishes the ports in the table above and mounts `app/keys/`, `app/logs/` and `app/geoip/`.
 
-`HONEYPOT_PUBLIC_HOST` controls the host written into planted kubeconfig files (`~/.kube/config`, `/root/.kube/config`, `/etc/kubernetes/admin.conf`, Jenkins/Jupyter/MCP kubeconfig endpoints). Set it to the server's public IP/domain so a stolen kubeconfig points back to the honeypot's Kubernetes API on port `6443`; when an attacker replays the planted bearer token or any other planted credential against any HTTP service, the request is logged as a `canary` event and appears in the viewer's **Canary token reuse** panel.
+`HONEYPOT_PUBLIC_HOST` controls the host written into planted client configs: kubeconfig (`~/.kube/config`, `/root/.kube/config`, `/etc/kubernetes/admin.conf`, Jenkins/Jupyter/MCP endpoints), Docker (`~/.docker/config.json` with `DOCKER_HOST=tcp://<host>:2375`), Jenkins/Git (`~/.netrc`, `~/.git-credentials` pointing at `<host>:8080`), LiteLLM (`~/.config/litellm/config.yaml` pointing at `<host>:4000`), and etcd (`/etc/etcd/etcd.conf` pointing at `<host>:2379`). Set it to the server's public IP/domain so stolen configs point back to the honeypot management APIs; when an attacker replays the planted bearer/basic/registry token against any HTTP service, the request is logged as a `canary` event and appears in the viewer's **Canary token reuse** panel.
 
 The container runs as UID `1000`; when creating the mounted directories manually on the host, make sure they are writable by that UID (`chown -R 1000:1000 app/keys app/logs app/geoip`).
 

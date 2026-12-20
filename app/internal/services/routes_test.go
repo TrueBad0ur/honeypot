@@ -125,7 +125,7 @@ func TestJenkinsAndKubernetesAdaptations(t *testing.T) {
 		{"/.env.bak", "GITHUB_TOKEN="},
 		{"/.env.backup", "JENKINS_ADMIN_TOKEN="},
 		{"/.git/HEAD", "ref: refs/heads/main"},
-		{"/.git-credentials", "git.example.internal"},
+		{"/.git-credentials", "admin-simulated-token"},
 		{"/..%2F..%2F..%2Fetc%2Fpasswd", "root:x:0:0:root:/root:/bin/bash"},
 		{"/actuator/health", `"status":"UP"`},
 		{"/mcp", "jenkins-controller"},

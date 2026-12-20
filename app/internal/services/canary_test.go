@@ -1,6 +1,7 @@
 package services
 
 import (
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -79,6 +80,44 @@ func TestCanaryBodyAndQueryPreserved(t *testing.T) {
 	}
 }
 
+func TestCanaryDockerAndBasicAuthDetection(t *testing.T) {
+	log, dir := testLog(t)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") })
+
+	registryAuth := base64.StdEncoding.EncodeToString([]byte(`{"username":"admin","password":"` + canary.DockerToken + `"}`))
+	req := httptest.NewRequest(http.MethodPost, "http://185.210.153.154:2375/images/create?fromImage=private/app", nil)
+	req.RemoteAddr = "198.51.100.80:40000"
+	req.Header.Set("X-Registry-Auth", registryAuth)
+	withCanary(log, "docker", "http", next).ServeHTTP(httptest.NewRecorder(), req)
+
+	basicJenkins := base64.StdEncoding.EncodeToString([]byte("admin:admin-simulated-token"))
+	req2 := httptest.NewRequest(http.MethodGet, "http://185.210.153.154:8080/api/json", nil)
+	req2.RemoteAddr = "198.51.100.81:40000"
+	req2.Header.Set("Authorization", "Basic "+basicJenkins)
+	withCanary(log, "jenkins", "http", next).ServeHTTP(httptest.NewRecorder(), req2)
+
+	basicEtcd := base64.StdEncoding.EncodeToString([]byte("root:" + canary.EtcdToken))
+	req3 := httptest.NewRequest(http.MethodGet, "http://185.210.153.154:2379/v2/keys/", nil)
+	req3.RemoteAddr = "198.51.100.82:40000"
+	req3.Header.Set("Authorization", "Basic "+basicEtcd)
+	withCanary(log, "etcd", "http", next).ServeHTTP(httptest.NewRecorder(), req3)
+
+	evs := readEvents(t, dir, "canary")
+	if len(evs) != 3 {
+		t.Fatalf("canary events = %d: %+v", len(evs), evs)
+	}
+	want := []struct{ id, service string }{
+		{"docker-registry-token", "docker"},
+		{"jenkins-admin-token", "jenkins"},
+		{"etcd-admin-token", "etcd"},
+	}
+	for i, w := range want {
+		if evs[i].Extra["canary_id"] != w.id || evs[i].Extra["target_service"] != w.service {
+			t.Fatalf("event %d = %+v, want %+v", i, evs[i].Extra, w)
+		}
+	}
+}
+
 func TestCanaryKubeconfigEndpoints(t *testing.T) {
 	t.Setenv("HONEYPOT_PUBLIC_HOST", "185.210.153.154")
 	log, _ := testLog(t)
@@ -90,6 +129,13 @@ func TestCanaryKubeconfigEndpoints(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "server: https://185.210.153.154:6443") || !strings.Contains(rec.Body.String(), canary.KubernetesToken) {
 		t.Fatalf("jenkins kubeconfig = %d %s", rec.Code, rec.Body.String())
 	}
+	req = httptest.NewRequest(http.MethodGet, "http://185.210.153.154:8080/.docker/config.json", nil)
+	req.Host = "185.210.153.154:8080"
+	rec = httptest.NewRecorder()
+	jen.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"185.210.153.154:2375"`) {
+		t.Fatalf("jenkins docker config = %d %s", rec.Code, rec.Body.String())
+	}
 	jup := JupyterHandler(log)
 	req = httptest.NewRequest(http.MethodGet, "http://185.210.153.154:8888/root/.kube/config", nil)
 	req.Host = "185.210.153.154:8888"
@@ -97,6 +143,13 @@ func TestCanaryKubeconfigEndpoints(t *testing.T) {
 	jup.ServeHTTP(rec, req)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), canary.KubernetesToken) {
 		t.Fatalf("jupyter kubeconfig = %d %s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "http://185.210.153.154:8888/etc/etcd/etcd.conf", nil)
+	req.Host = "185.210.153.154:8888"
+	rec = httptest.NewRecorder()
+	jup.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "ETCDCTL_ENDPOINTS=http://185.210.153.154:2379") || !strings.Contains(rec.Body.String(), "root:"+canary.EtcdToken) {
+		t.Fatalf("jupyter etcd config = %d %s", rec.Code, rec.Body.String())
 	}
 	kube := KubernetesAPIHandler(log)
 	req = httptest.NewRequest(http.MethodPost, "https://185.210.153.154:6443/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"file:///etc/kubernetes/admin.conf"}}`))

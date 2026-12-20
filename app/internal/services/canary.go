@@ -49,6 +49,16 @@ func detectCanaryTokens(r *http.Request) []canary.Token {
 			b.WriteByte('\n')
 		}
 	}
+	for _, header := range []string{"X-Registry-Auth", "X-Registry-Config", "X-Docker-Token"} {
+		val := strings.TrimSpace(r.Header.Get(header))
+		if val == "" {
+			continue
+		}
+		if dec, err := base64.StdEncoding.DecodeString(val); err == nil {
+			b.Write(dec)
+			b.WriteByte('\n')
+		}
+	}
 	for _, vals := range r.URL.Query() {
 		for _, v := range vals {
 			b.WriteString(v)
@@ -63,6 +73,24 @@ func detectCanaryTokens(r *http.Request) []canary.Token {
 		b.WriteByte('\n')
 	}
 	return canary.Match(b.String())
+}
+
+func canaryFileForPath(target, host string) (string, bool) {
+	switch target {
+	case "/etc/kubernetes/admin.conf", "/root/.kube/config", "/home/jovyan/.kube/config", "/var/jenkins_home/.kube/config", "/.kube/config":
+		return canary.Kubeconfig(host), true
+	case "/root/.docker/config.json", "/home/jovyan/.docker/config.json", "/var/jenkins_home/.docker/config.json", "/.docker/config.json":
+		return canary.DockerConfig(host), true
+	case "/root/.netrc", "/home/jovyan/.netrc", "/var/jenkins_home/.netrc", "/.netrc":
+		return canary.Netrc(host), true
+	case "/root/.git-credentials", "/home/jovyan/.git-credentials", "/var/jenkins_home/.git-credentials", "/.git-credentials":
+		return canary.GitCredentials(host), true
+	case "/root/.config/litellm/config.yaml", "/home/jovyan/.config/litellm/config.yaml", "/var/jenkins_home/.config/litellm/config.yaml", "/.config/litellm/config.yaml":
+		return canary.LiteLLMConfig(host), true
+	case "/etc/etcd/etcd.conf", "/root/.etcdctl.conf", "/home/jovyan/.etcdctl.conf":
+		return canary.EtcdConfig(host), true
+	}
+	return "", false
 }
 
 func logCanaryHit(log *servicelog.Log, r *http.Request, service, protocol string, tok canary.Token) {

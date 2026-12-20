@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"ssh-honeypot/internal/canary"
 	"ssh-honeypot/internal/servicelog"
 )
 
@@ -19,7 +20,7 @@ const dockerContainersJSON = `[{"Id":"9f3b2c1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c
 
 const dockerImagesJSON = `[{"Id":"sha256:4f6b2c1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b","ParentId":"","RepoTags":["nginx:1.25","nginx:latest"],"Created":1760767000,"Size":187654321,"SharedSize":-1,"VirtualSize":187654321,"Labels":{}},{"Id":"sha256:8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b","ParentId":"","RepoTags":["alpine:latest"],"Created":1760767000,"Size":7340021,"SharedSize":-1,"VirtualSize":7340021,"Labels":{}}]`
 
-const dockerSecretsJSON = `[{"ID":"simsecret0000000000000000000000000000000000000000000000000000001","CreatedAt":"2026-10-18T08:44:10Z","UpdatedAt":"2026-10-18T08:44:10Z","Spec":{"Name":"db_password","Labels":{}}}]`
+const dockerSecretsJSON = `[{"ID":"simsecret0000000000000000000000000000000000000000000000000000001","CreatedAt":"2026-10-18T08:44:10Z","UpdatedAt":"2026-10-18T08:44:10Z","Spec":{"Name":"db_password","Labels":{}}},{"ID":"simsecret0000000000000000000000000000000000000000000000000000002","CreatedAt":"2026-12-10T09:12:00Z","UpdatedAt":"2026-12-10T09:12:00Z","Spec":{"Name":"registry_token","Labels":{}}}]`
 
 func stripDockerVersion(path string) string {
 	if strings.HasPrefix(path, "/v1.") {
@@ -98,7 +99,7 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 
 		switch {
 		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/" || p == ""):
-			respBody := `{"message":"Docker Engine API","version":"26.1.5","api_version":"1.45","auth":"disabled","containers":2,"endpoints":["/containers/json","/images/json","/secrets","/swarm","/events"]}`
+			respBody := `{"message":"Docker Engine API","version":"26.1.5","api_version":"1.45","auth":"token","containers":2,"endpoints":["/containers/json","/images/json","/secrets","/swarm","/events","/auth"]}`
 			if r.Method == http.MethodHead {
 				respBody = ""
 			}
@@ -214,7 +215,7 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodPost && strings.HasPrefix(p, "/swarm/init"):
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "swarm-node-simulated\n", headers)
 		case r.Method == http.MethodPost && p == "/auth":
-			respond(w, r, l, body, 200, jsonContentType(r), `{"Status":"Login Succeeded","IdentityToken":"simulated-token"}`, headers)
+			respond(w, r, l, body, 200, jsonContentType(r), `{"Status":"Login Succeeded","IdentityToken":"`+canary.DockerToken+`"}`, headers)
 		case r.Method == http.MethodGet && p == "/events":
 			respond(w, r, l, body, 200, jsonContentType(r), dockerEventJSON, headers)
 		default:

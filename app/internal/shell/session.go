@@ -76,10 +76,42 @@ func NewSession(username, hostname string, p Persona) *Session {
 	s.Dirs[path.Join(home, ".kube")] = true
 	s.Dirs["/root/.kube"] = true
 	s.Dirs["/etc/kubernetes"] = true
-	kubeconfig := canary.Kubeconfig(canary.PublicHost())
+	host := canary.PublicHost()
+	kubeconfig := canary.Kubeconfig(host)
 	s.Files[path.Join(home, ".kube", "config")] = kubeconfig
 	s.Files["/root/.kube/config"] = kubeconfig
 	s.Files["/etc/kubernetes/admin.conf"] = kubeconfig
+	dockerConfig := canary.DockerConfig(host)
+	netrc := canary.Netrc(host)
+	gitCredentials := canary.GitCredentials(host)
+	litellmConfig := canary.LiteLLMConfig(host)
+	etcdConfig := canary.EtcdConfig(host)
+	s.Dirs[path.Join(home, ".docker")] = true
+	s.Dirs["/root/.docker"] = true
+	s.Dirs[path.Join(home, ".config")] = true
+	s.Dirs["/root/.config"] = true
+	s.Dirs[path.Join(home, ".config", "litellm")] = true
+	s.Dirs["/root/.config/litellm"] = true
+	s.Dirs["/etc/etcd"] = true
+	s.Files[path.Join(home, ".docker", "config.json")] = dockerConfig
+	s.Files["/root/.docker/config.json"] = dockerConfig
+	s.Files[path.Join(home, ".netrc")] = netrc
+	s.Files["/root/.netrc"] = netrc
+	s.Files[path.Join(home, ".git-credentials")] = gitCredentials
+	s.Files["/root/.git-credentials"] = gitCredentials
+	s.Files[path.Join(home, ".config", "litellm", "config.yaml")] = litellmConfig
+	s.Files["/root/.config/litellm/config.yaml"] = litellmConfig
+	s.Files[path.Join(home, ".etcdctl.conf")] = etcdConfig
+	s.Files["/root/.etcdctl.conf"] = etcdConfig
+	s.Files["/etc/etcd/etcd.conf"] = etcdConfig
+	if host != "" {
+		s.Env["DOCKER_HOST"] = "tcp://" + host + ":2375"
+		s.Env["DOCKER_AUTH_TOKEN"] = canary.DockerToken
+		s.Env["LITELLM_BASE_URL"] = "http://" + host + ":4000"
+		s.Env["LITELLM_API_KEY"] = "sk-simulated-master-key-7f3a9c2e"
+		s.Env["ETCDCTL_ENDPOINTS"] = "http://" + host + ":2379"
+		s.Env["ETCDCTL_USER"] = "root:" + canary.EtcdToken
+	}
 	return s
 }
 

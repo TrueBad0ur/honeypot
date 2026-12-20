@@ -14,6 +14,13 @@ import (
 // honeypot service is recorded as a canary hit.
 const KubernetesToken = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImNhbmFyeS1rdWJlIn0.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6a3ViZS1zeXN0ZW06Y2x1c3Rlci1hZG1pbi1zYSIsImNhbmFyeSI6InRydWUifQ.c2ltdWxhdGVkLWNhbmFyeS1zaWduYXR1cmU"
 
+// DockerToken is planted in ~/.docker/config.json, Docker /auth responses and
+// Docker secrets. EtcdToken is planted in etcd client config and ~/.netrc.
+const (
+	DockerToken = "dkr-canary-7f3a9c2e1b6d4a8f"
+	EtcdToken   = "etcd-canary-2c9e7d6f1a4b8c3e"
+)
+
 type Token struct {
 	ID          string
 	Kind        string
@@ -136,6 +143,20 @@ var Tokens = []Token{
 		Description: "Database password planted in Docker secrets",
 	},
 	{
+		ID:          "docker-registry-token",
+		Kind:        "registry-token",
+		Source:      "~/.docker/config.json / Docker /auth / Docker secrets",
+		Value:       DockerToken,
+		Description: "Docker registry/API token planted for Docker management access",
+	},
+	{
+		ID:          "etcd-admin-token",
+		Kind:        "password",
+		Source:      "/etc/etcd/etcd.conf / ~/.netrc",
+		Value:       EtcdToken,
+		Description: "etcd admin credential planted for etcd v2/v3 API access",
+	},
+	{
 		ID:          "vite-api-key",
 		Kind:        "api-key",
 		Source:      "Vite dev server /@vite/client",
@@ -228,4 +249,73 @@ users:
   user:
     token: %s
 `, host, KubernetesToken)
+}
+
+func hostOrLoopback(host string) string {
+	host = normalizeHost(host)
+	if host == "" {
+		return "127.0.0.1"
+	}
+	return host
+}
+
+// DockerConfig builds a ~/.docker/config.json with registry auth that decodes
+// to the Docker canary token.
+func DockerConfig(host string) string {
+	host = hostOrLoopback(host)
+	auth := base64.StdEncoding.EncodeToString([]byte("admin:" + DockerToken))
+	return fmt.Sprintf(`{
+  "auths": {
+    "registry.prod.local": {
+      "auth": %q,
+      "email": "admin@prod.local"
+    },
+    "%s:2375": {
+      "auth": %q,
+      "email": "admin@prod.local"
+    }
+  },
+  "HttpHeaders": {
+    "X-Docker-Token": %q
+  }
+}
+`, auth, host, auth, DockerToken)
+}
+
+// GitCredentials builds a ~/.git-credentials file pointing at the honeypot
+// Jenkins HTTP endpoint with the planted admin token.
+func GitCredentials(host string) string {
+	host = hostOrLoopback(host)
+	return fmt.Sprintf("http://admin:admin-simulated-token@%s:8080/\n", host)
+}
+
+// Netrc builds a ~/.netrc file for the honeypot host with planted credentials.
+func Netrc(host string) string {
+	host = hostOrLoopback(host)
+	return fmt.Sprintf("machine %s\nlogin admin\npassword admin-simulated-token\n\nmachine %s\nlogin root\npassword %s\n", host, host, EtcdToken)
+}
+
+// LiteLLMConfig builds a LiteLLM client config pointing at the honeypot
+// LiteLLM proxy and carrying planted provider keys.
+func LiteLLMConfig(host string) string {
+	host = hostOrLoopback(host)
+	return fmt.Sprintf(`model_list:
+  - model_name: gpt-4o
+    litellm_params:
+      model: openai/gpt-4o
+      api_base: http://%s:4000/v1
+      api_key: sk-simulated-master-key-7f3a9c2e
+  - model_name: claude-3-5-sonnet
+    litellm_params:
+      model: anthropic/claude-3-5-sonnet-20241022
+      api_base: http://%s:4000
+      api_key: sk-ant-simulated-567890
+`, host, host)
+}
+
+// EtcdConfig builds an etcdctl config pointing at the honeypot etcd endpoint
+// with the planted admin credential.
+func EtcdConfig(host string) string {
+	host = hostOrLoopback(host)
+	return fmt.Sprintf("ETCDCTL_API=3\nETCDCTL_ENDPOINTS=http://%s:2379\nETCDCTL_USER=root:%s\n", host, EtcdToken)
 }
