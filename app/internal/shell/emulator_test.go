@@ -406,8 +406,11 @@ func TestBotLoaderSimulation(t *testing.T) {
 	if got := s.Emulate("uname -m"); got != "x86_64\n" {
 		t.Fatalf("uname = %q", got)
 	}
-	if got := s.Emulate(`/tmp/b`); got != "" {
+	if got := s.Emulate(`/tmp/b`); !strings.Contains(got, "No such file or directory") {
 		t.Fatalf("missing binary = %q", got)
+	}
+	if got := s.Emulate("chmod +x /tmp/b"); !strings.Contains(got, "No such file or directory") {
+		t.Fatalf("chmod missing binary = %q", got)
 	}
 	if got := s.Emulate("cat /tmp/.botid"); !strings.Contains(got, "No such file") {
 		t.Fatalf("botid created before payload ran: %q", got)
@@ -424,7 +427,7 @@ func TestBotLoaderSimulation(t *testing.T) {
 	if got := s.Emulate("/tmp/b.1835379.67296"); got != "" {
 		t.Fatalf("payload run = %q", got)
 	}
-	if got := s.Emulate("cat /tmp/.botid"); got != simulatedBotID {
+	if got := s.Emulate("cat /tmp/.botid"); got != simulatedBotID+"\n" {
 		t.Fatalf("botid = %q", got)
 	}
 	if got := s.Emulate("cat /tmp/.botpid"); got != simulatedBotPID+"\n" {
@@ -443,7 +446,7 @@ func TestBotLoaderSimulation(t *testing.T) {
 		for _, cmd := range tc.cmds {
 			sub.Emulate(cmd)
 		}
-		if got := sub.Emulate("cat /tmp/.botid"); got != simulatedBotID {
+		if got := sub.Emulate("cat /tmp/.botid"); got != simulatedBotID+"\n" {
 			t.Errorf("%s botid = %q", tc.name, got)
 		}
 	}

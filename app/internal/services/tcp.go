@@ -39,16 +39,39 @@ func telnetReadLine(rd *bufio.Reader) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			// WILL/WONT/DO/DONT take one option byte.
-			if cmd >= 251 && cmd <= 254 {
-				_, _ = rd.ReadByte()
+			switch cmd {
+			case 0xfa: // IAC SB: skip subnegotiation until IAC SE
+				for {
+					sc, err := rd.ReadByte()
+					if err != nil {
+						return "", err
+					}
+					if sc != 0xff {
+						continue
+					}
+					next, err := rd.ReadByte()
+					if err != nil {
+						return "", err
+					}
+					if next == 0xf0 { // IAC SE
+						break
+					}
+				}
+			case 0xfb, 0xfc, 0xfd, 0xfe: // WILL/WONT/DO/DONT take one option byte.
+				if _, err := rd.ReadByte(); err != nil {
+					return "", err
+				}
+			case 0xff: // escaped 0xff
+				if b.Len() < maxTelnetLine {
+					b.WriteByte(0xff)
+				}
 			}
 			continue
 		}
 		if c == '\n' {
 			return strings.TrimRight(b.String(), "\r"), nil
 		}
-		if c == '\r' || c == 0 || (c < 0x20 && c != '\t') {
+		if c == '\r' || c == 0 || c == 0x7f || (c < 0x20 && c != '\t') {
 			continue
 		}
 		if b.Len() < maxTelnetLine {

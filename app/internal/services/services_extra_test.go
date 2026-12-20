@@ -234,7 +234,7 @@ func TestTelnetHandler(t *testing.T) {
 			t.Fatalf("read prompt: %v", err)
 		}
 	}
-	_, _ = conn.Write([]byte("root\r\n"))
+	_, _ = conn.Write([]byte("\xff\xfa\x1f\x00\x50\x00\x18\xff\xf0root\r\n"))
 	_, _ = rd.ReadString(':')
 	_, _ = conn.Write([]byte("secret\r\n"))
 	_, _ = conn.Write([]byte("enable\r\n/bin/busybox cat /bin/ls|more\r\n\x03dd bs=52 count=1 if=/bin/ls\r\nid\r\nexit\r\n"))
@@ -307,6 +307,17 @@ func TestTelnetReadLineLongCommand(t *testing.T) {
 	}
 	if len(got) != len(line) {
 		t.Fatalf("telnetReadLine length = %d, want %d", len(got), len(line))
+	}
+}
+
+func TestTelnetReadLineSubnegotiation(t *testing.T) {
+	wire := "\xff\xfb\x01\xff\xfd\x03\xff\xfa\x1f\x00\x50\x00\x18\xff\xf0root\r\n"
+	got, err := telnetReadLine(bufio.NewReader(strings.NewReader(wire)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "root" {
+		t.Fatalf("telnetReadLine subnegotiation = %q, want root", got)
 	}
 }
 

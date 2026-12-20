@@ -1048,7 +1048,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 			s.LastExit = 1
 		}
 		return ""
-	case "exit", "chmod", "chown", "sleep", "ln", "rmdir",
+	case "exit", "chown", "sleep", "ln", "rmdir",
 		"ulimit", "sync", "clear", "kill", "wait",
 		"lsattr", "lockr", "insmod", "rmmod", "modprobe", "sysctl",
 		"swapon", "swapoff", "ufw", "firewall-cmd", "nft", "timedatectl",
@@ -1056,6 +1056,23 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		"poweroff", "telinit", "ftp", "scp", "sftp",
 		"socat", "tcpdump", "tar", "gzip", "xz":
 		return ""
+	case "chmod":
+		args := nonFlagArgs(restArgs)
+		if len(args) < 2 {
+			return ""
+		}
+		for _, f := range args[1:] {
+			abs := s.ResolvePath(f)
+			if _, ok := s.Files[abs]; ok {
+				continue
+			}
+			if s.Dirs[abs] {
+				continue
+			}
+			s.LastExit = 1
+			out.WriteString(fmt.Sprintf("chmod: cannot access '%s': No such file or directory\n", f))
+		}
+		return out.String()
 	case "tftp":
 		target := flagValue(restArgs, "-l", "--local-file")
 		if target != "" {
@@ -1573,7 +1590,8 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 				}
 				return s.emulateDepth(content, depth+1)
 			}
-			return ""
+			s.LastExit = 1
+			return fmt.Sprintf("bash: %s: No such file or directory\n", rawCmd)
 		}
 		switch {
 		case strings.Contains(seg, "update") && (cmd == "apt" || cmd == "apt-get" || cmd == "yum" || cmd == "dnf"):
@@ -2454,7 +2472,7 @@ func dfOutput(p Persona) string {
 const fakeBinaryContent = "\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00>\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00/lib64/ld-linux-x86-64.so.2\x00libc.so.6\x00libpcre2-8.so.0\x00libselinux.so.1\x00GNU\x00"
 
 const (
-	simulatedBotID  = "b7f3a9c2e4d1a8f65c0e9d7b3a2f"
+	simulatedBotID  = "b7f3a9c2e4d1a8f65c0e9d7b3a2f1c4d"
 	simulatedBotPID = "1835379"
 )
 
@@ -2472,7 +2490,7 @@ func (s *Session) simulatePayloadRun(abs string) {
 		return
 	}
 	if _, exists := s.Files["/tmp/.botid"]; !exists {
-		s.Files["/tmp/.botid"] = simulatedBotID
+		s.Files["/tmp/.botid"] = simulatedBotID + "\n"
 	}
 	if _, exists := s.Files["/tmp/.botpid"]; !exists {
 		s.Files["/tmp/.botpid"] = simulatedBotPID + "\n"
