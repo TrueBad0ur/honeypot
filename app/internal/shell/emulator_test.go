@@ -446,3 +446,42 @@ func TestBotLoaderSimulation(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHPersistenceSession(t *testing.T) {
+	p := personas[0]
+	s := NewSession("rpc", p.Hostname, p)
+	if got := s.Emulate("which apt"); got != "/usr/bin/apt\n" {
+		t.Fatalf("which apt = %q", got)
+	}
+	if got := s.Emulate("eval echo ~rpc"); got != "/home/rpc\n" {
+		t.Fatalf("eval tilde = %q", got)
+	}
+	if got := s.Emulate("cd ~; chattr -ia .ssh; lockr -ia .ssh"); got != "" {
+		t.Fatalf("chattr .ssh = %q", got)
+	}
+	if got := s.Emulate("stat -c %Y /home/rpc/.ssh/authorized_keys 2>/dev/null || echo ''"); strings.Contains(got, "stat:") || strings.TrimSpace(got) == "" {
+		t.Fatalf("stat authorized_keys = %q", got)
+	}
+	if got := s.Emulate("chattr -i -a -A -D -d -S -s -u /home/rpc/.ssh/authorized_keys"); got != "" {
+		t.Fatalf("chattr authorized_keys = %q", got)
+	}
+	if got := s.Emulate("mkdir -p /home/rpc/.ssh; chmod 700 /home/rpc/.ssh; touch /home/rpc/.ssh/authorized_keys"); got != "" {
+		t.Fatalf("prepare .ssh = %q", got)
+	}
+	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey operator@host"
+	if got := s.Emulate("echo '" + key + "' >> /home/rpc/.ssh/authorized_keys"); got != "" {
+		t.Fatalf("append key = %q", got)
+	}
+	if got := s.Emulate("cat /home/rpc/.ssh/authorized_keys"); !strings.Contains(got, key) {
+		t.Fatalf("authorized_keys = %q", got)
+	}
+	if got := s.Emulate("chmod 600 /home/rpc/.ssh/authorized_keys; chown rpc:rpc /home/rpc/.ssh/authorized_keys"); got != "" {
+		t.Fatalf("chmod/chown = %q", got)
+	}
+	if got := s.Emulate("chattr +i +a +A +D +d +S +s +u /home/rpc/.ssh/authorized_keys"); got != "" {
+		t.Fatalf("chattr +i = %q", got)
+	}
+	if got := s.Emulate("touch -d @1797743987 /home/rpc/.ssh/authorized_keys"); got != "" {
+		t.Fatalf("touch -d = %q", got)
+	}
+}

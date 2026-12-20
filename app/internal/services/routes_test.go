@@ -114,3 +114,61 @@ func TestBotProbeRoutes(t *testing.T) {
 		t.Fatalf("vite fs = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestJenkinsAndKubernetesAdaptations(t *testing.T) {
+	log, _ := testLog(t)
+	jen := JenkinsHandler(log)
+	for _, tc := range []struct {
+		path, want string
+	}{
+		{"/.env", "TELEGRAM_BOT_TOKEN="},
+		{"/.env.bak", "GITHUB_TOKEN="},
+		{"/.env.backup", "JENKINS_ADMIN_TOKEN="},
+		{"/.git/HEAD", "ref: refs/heads/main"},
+		{"/.git-credentials", "git.example.internal"},
+		{"/..%2F..%2F..%2Fetc%2Fpasswd", "root:x:0:0:root:/root:/bin/bash"},
+		{"/actuator/health", `"status":"UP"`},
+		{"/mcp", "jenkins-controller"},
+		{"/mcp/", "jenkins_list_credentials"},
+		{"/api/mcp", "secret://telegram/bot_token"},
+	} {
+		rec := request(t, jen, "GET", tc.path, "")
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("jenkins GET %s = %d %s", tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	rec := request(t, jen, "GET", "/sse", "")
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("jenkins SSE = %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	rec = request(t, jen, "POST", "/api/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"jenkins_list_credentials"}}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "TELEGRAM_BOT_TOKEN=") {
+		t.Fatalf("jenkins MCP call = %d %s", rec.Code, rec.Body.String())
+	}
+
+	kube := KubernetesAPIHandler(log)
+	for _, tc := range []struct {
+		path, want string
+	}{
+		{"/mcp", "kubernetes-apiserver"},
+		{"/mcp/", "k8s_list_secrets"},
+		{"/api/mcp", "secret://prod/telegram-bot-token"},
+	} {
+		rec := request(t, kube, "GET", tc.path, "")
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("kube GET %s = %d %s", tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	rec = request(t, kube, "GET", "/sse", "")
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("kube SSE = %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	rec = request(t, kube, "POST", "/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"k8s_get_secret","arguments":{"namespace":"prod","name":"telegram-bot-token"}}}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "TELEGRAM_BOT_TOKEN=") {
+		t.Fatalf("kube MCP get secret = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, kube, "POST", "/api/mcp", `{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"secret://prod/telegram-bot-token"}}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "TELEGRAM_BOT_TOKEN=") {
+		t.Fatalf("kube MCP resource = %d %s", rec.Code, rec.Body.String())
+	}
+}

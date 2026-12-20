@@ -17,6 +17,12 @@ const jenkinsLoginPage = `<!DOCTYPE html><html><head><title>Sign in [Jenkins]</t
 
 const jenkinsOpenAPIJSON = `{"openapi":"3.0.0","info":{"title":"Jenkins REST API","version":"2.492.1"},"paths":{"/script":{"get":{"summary":"Groovy script console"},"post":{"summary":"Execute Groovy script as admin"}},"/scriptText":{"post":{"summary":"Execute Groovy and return text output"}},"/api/json":{"get":{}},"/crumbIssuer/api/json":{"get":{}},"/job/prod-deploy/build":{"post":{"summary":"Trigger deployment job"}},"/job/prod-deploy/config.xml":{"get":{"summary":"Read job configuration and secrets"}}}}`
 
+const jenkinsEnvFile = "JENKINS_URL=http://127.0.0.1:8080/\nJENKINS_HOME=/var/jenkins_home\nJENKINS_ADMIN_TOKEN=admin-simulated-token\nGITHUB_TOKEN=ghp_simulated1234567890abcdef\nTELEGRAM_BOT_TOKEN=123456789:AAH_simulated_bot_token_7f3a9c2e\nOPENAI_API_KEY=sk-simulated-openai-prod-1234567890\nAWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nAWS_SECRET_ACCESS_KEY=simulated-secret-key\n"
+
+const jenkinsGitCredentials = "https://admin:admin-simulated-token@git.example.internal\n"
+
+const jenkinsPasswdFile = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\njenkins:x:1000:1000:Jenkins:/var/jenkins_home:/bin/bash\n"
+
 func jenkinsFormValue(body, key string) string {
 	if vals, err := url.ParseQuery(body); err == nil {
 		return vals.Get(key)
@@ -44,6 +50,34 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 		logBody := body
 
 		isForm := strings.Contains(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || strings.HasPrefix(strings.TrimSpace(body), "script=")
+
+		if r.Method == http.MethodGet && (routePath == "/sse" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")) && (routePath == "/sse" || routePath == "/mcp" || routePath == "/mcp/" || routePath == "/api/mcp" || routePath == "/api/mcp/") {
+			respondExtra(w, r, l, body, 200, "text/event-stream", mcpSSE, nil, extra)
+			return
+		}
+		if r.Method == http.MethodGet && (routePath == "/mcp" || routePath == "/mcp/" || routePath == "/api/mcp" || routePath == "/api/mcp/") {
+			resp := mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, jenkinsMCPServer)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+			return
+		}
+		if r.Method == http.MethodPost && (routePath == "/mcp" || routePath == "/mcp/" || routePath == "/api/mcp" || routePath == "/api/mcp/" || routePath == "/messages") {
+			resp := mcpJSONRPCResponse(body, jenkinsMCPServer)
+			if resp == "" {
+				respondExtra(w, r, l, body, 202, jsonContentType(r), "", nil, extra)
+				return
+			}
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+			return
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			decodedPath, _ := url.PathUnescape(routePath)
+			lowDecoded := strings.ToLower(decodedPath)
+			if strings.HasSuffix(lowDecoded, "/etc/passwd") || strings.Contains(lowDecoded, "etc/passwd") {
+				extra["traversal"] = "true"
+				respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsPasswdFile, headers, extra)
+				return
+			}
+		}
 
 		switch {
 		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (routePath == "/" || routePath == ""):
@@ -98,6 +132,14 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, jsonContentType(r), `{"version":"2.492.1"}`, headers)
 		case r.Method == http.MethodGet && routePath == "/favicon.ico":
 			respond(w, r, l, body, 204, "image/x-icon", "", headers)
+		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (routePath == "/.env" || routePath == "/.env.bak" || routePath == "/.env.backup"):
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsEnvFile, headers)
+		case r.Method == http.MethodGet && routePath == "/.git/HEAD":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "ref: refs/heads/main\n", headers)
+		case r.Method == http.MethodGet && routePath == "/.git-credentials":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsGitCredentials, headers)
+		case r.Method == http.MethodGet && routePath == "/actuator/health":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"UP","components":{"diskSpace":{"status":"UP"},"jenkins":{"status":"UP","details":{"version":"2.492.1"}}}}`, headers)
 		case r.Method == http.MethodGet && routePath == "/whoAmI/api/json":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"name":"anonymous","authenticated":false,"authorities":["anonymous"]}`, headers)
 		case r.Method == http.MethodGet && routePath == "/computer/api/json":

@@ -70,6 +70,7 @@ func NewSession(username, hostname string, p Persona) *Session {
 		},
 	}
 	seedRivalMinerArtifacts(s)
+	s.Dirs[path.Join(home, ".ssh")] = true
 	return s
 }
 
@@ -187,6 +188,24 @@ func (s *Session) expandVars(input string) string {
 			b.WriteByte(c)
 			continue
 		}
+		if c == '~' && !inSingle && !inDouble && (i == 0 || isTildeBoundary(input[i-1])) {
+			j := i + 1
+			for j < len(input) && (input[j] == '_' || input[j] == '-' || input[j] >= 'a' && input[j] <= 'z' || input[j] >= 'A' && input[j] <= 'Z' || input[j] >= '0' && input[j] <= '9') {
+				j++
+			}
+			user := input[i+1 : j]
+			home := ""
+			if user == "" || user == s.Username {
+				home = s.Home
+			} else if user == "root" {
+				home = "/root"
+			}
+			if home != "" && (j == len(input) || input[j] == '/' || isTildeBoundary(input[j])) {
+				b.WriteString(home)
+				i = j - 1
+				continue
+			}
+		}
 		if c == '$' && !inSingle {
 			if i+1 < len(input) && input[i+1] == '?' {
 				b.WriteString(itoa(s.LastExit))
@@ -268,6 +287,14 @@ func (s *Session) expandVars(input string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
+}
+
+func isTildeBoundary(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', ';', '&', '|', '(', ')', '=', '"', '\'':
+		return true
+	}
+	return false
 }
 
 func itoa(n int) string {

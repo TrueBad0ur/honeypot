@@ -981,6 +981,60 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 			s.Positional = append([]string(nil), restArgs[1:]...)
 		}
 		return ""
+	case "eval":
+		inner := strings.TrimSpace(rest)
+		if inner == "" {
+			return ""
+		}
+		return s.emulateDepth(inner, depth+1)
+	case "stat":
+		format := "%Y"
+		target := ""
+		for i := 0; i < len(restArgs); i++ {
+			a := restArgs[i]
+			switch {
+			case a == "-c" || a == "--format":
+				if i+1 < len(restArgs) {
+					i++
+					format = restArgs[i]
+				}
+			case strings.HasPrefix(a, "--format="):
+				format = strings.TrimPrefix(a, "--format=")
+			case strings.HasPrefix(a, "-c") && len(a) > 2:
+				format = a[2:]
+			case strings.HasPrefix(a, "-"):
+				continue
+			default:
+				target = a
+			}
+		}
+		if target == "" {
+			return ""
+		}
+		abs := s.ResolvePath(target)
+		content, ok := s.Files[abs]
+		if !ok {
+			content, ok = catFile(abs, s)
+		}
+		if !ok && s.Dirs[abs] {
+			ok = true
+		}
+		if !ok {
+			s.LastExit = 1
+			out.WriteString(fmt.Sprintf("stat: cannot stat '%s': No such file or directory\n", target))
+			return out.String()
+		}
+		switch {
+		case strings.Contains(format, "%s"):
+			out.WriteString(itoa(len(content)) + "\n")
+		case strings.Contains(format, "%n"):
+			out.WriteString(abs + "\n")
+		case strings.Contains(format, "%F"):
+			out.WriteString("regular file\n")
+		default:
+			out.WriteString(itoa(1736935200) + "\n")
+		}
+		return out.String()
 	case "test", "[":
 		targs := restArgs
 		if cmd == "[" && len(targs) > 0 && targs[len(targs)-1] == "]" {
@@ -1057,8 +1111,14 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		}
 		return ""
 	case "chattr":
-		for _, f := range nonFlagArgs(restArgs) {
+		for _, f := range restArgs {
+			if strings.HasPrefix(f, "-") || strings.HasPrefix(f, "+") {
+				continue
+			}
 			abs := s.ResolvePath(f)
+			if s.Dirs[abs] {
+				continue
+			}
 			if _, ok := s.Files[abs]; ok {
 				continue
 			}
@@ -1083,7 +1143,17 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		}
 		return ""
 	case "touch":
-		for _, a := range nonFlagArgs(restArgs) {
+		for i := 0; i < len(restArgs); i++ {
+			a := restArgs[i]
+			if a == "-d" || a == "-t" || a == "-r" {
+				if i+1 < len(restArgs) {
+					i++
+				}
+				continue
+			}
+			if strings.HasPrefix(a, "-") {
+				continue
+			}
 			abs := s.ResolvePath(a)
 			if _, exists := s.Files[abs]; !exists {
 				s.Files[abs] = ""
@@ -3320,7 +3390,8 @@ func toolPath(name string) string {
 		"nohup", "setsid", "timeout", "nice", "chattr", "lsattr", "openssl", "tar", "gzip",
 		"xz", "find", "kill", "pkill", "killall", "netstat", "ss", "ifconfig", "ip", "ps",
 		"top", "free", "df", "w", "who", "last", "lscpu", "lspci", "dmidecode", "mount",
-		"lsblk", "iptables", "passwd", "useradd", "usermod", "chsh", "telnet":
+		"lsblk", "iptables", "passwd", "useradd", "usermod", "chsh", "telnet",
+		"apt", "apt-get", "dpkg", "stat":
 		return "/usr/bin/" + name
 	}
 	return ""

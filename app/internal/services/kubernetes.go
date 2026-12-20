@@ -15,7 +15,7 @@ const kubeNamespacesJSON = `{"kind":"NamespaceList","apiVersion":"v1","metadata"
 
 const kubePodsJSON = `{"kind":"PodList","apiVersion":"v1","metadata":{"resourceVersion":"12345"},"items":[{"metadata":{"name":"web-7d9f8b6c5d-abcde","namespace":"default","uid":"aaaa1111-bbbb-2222-cccc-3333dddd4444","labels":{"app":"web"},"creationTimestamp":"2026-12-15T10:00:00Z"},"spec":{"nodeName":"node-1","serviceAccountName":"default","containers":[{"name":"nginx","image":"nginx:1.25","env":[{"name":"NODE_ENV","value":"production"}]}]},"status":{"phase":"Running","podIP":"10.244.0.12","hostIP":"10.0.0.5","containerStatuses":[{"name":"nginx","ready":true,"restartCount":0}]}},{"metadata":{"name":"redis-0","namespace":"prod","uid":"bbbb2222-cccc-3333-dddd-4444eeee5555","labels":{"app":"redis"},"creationTimestamp":"2026-12-10T08:00:00Z"},"spec":{"nodeName":"node-1","serviceAccountName":"redis-operator","containers":[{"name":"redis","image":"redis:7-alpine"}]},"status":{"phase":"Running","podIP":"10.244.0.18","hostIP":"10.0.0.5"}},{"metadata":{"name":"kube-apiserver-web18","namespace":"kube-system","uid":"eeee6666-ffff-7777-8888-99990000aaaa","labels":{"component":"kube-apiserver"},"creationTimestamp":"2026-01-10T10:00:00Z"},"spec":{"nodeName":"node-1","serviceAccountName":"default","hostNetwork":true,"containers":[{"name":"kube-apiserver","image":"registry.k8s.io/kube-apiserver:v1.29.4"}]},"status":{"phase":"Running","podIP":"10.0.0.5","hostIP":"10.0.0.5"}}]}`
 
-const kubeSecretsJSON = `{"kind":"SecretList","apiVersion":"v1","metadata":{"resourceVersion":"12345"},"items":[{"metadata":{"name":"db-credentials","namespace":"prod","uid":"cccc3333-dddd-4444-eeee-5555ffff6666"},"type":"Opaque","data":{"username":"YWRtaW4=","password":"c3VwZXJzZWNyZXRwYXNz"}},{"metadata":{"name":"cloud-credentials","namespace":"prod","uid":"dddd4444-eeee-5555-ffff-666600007777"},"type":"Opaque","data":{"access_key":"QUtJQVNJTVVMQVRFREtFWQ==","secret_key":"c2ltdWxhdGVkLXNlY3JldC1rZXk=","region":"dXMtZWFzdC0x"}},{"metadata":{"name":"default-token-x7k2p","namespace":"default","uid":"eeee7777-8888-9999-aaaa-111122223333"},"type":"kubernetes.io/service-account-token","data":{"ca.crt":"LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURDVENDQWZHZ0F3SUJBZ0lVU2ltdWxhdGVkQ0EzMjQKIy0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=","namespace":"ZGVmYXVsdA==","token":"ZXlKaGJHY2lPaUpTVXpJMU5pSXNJblI1Y0NJNklrcFhWQ0o5LmV5SnpkV0lpT2lKemVYTjBaVzA2YzJWeWRtbGpaUzFoWTJOdmRXNTBPa0psWm05eVpTSjkuc2ltdWxhdGVkLXNpZ25hdHVyZQ=="}},{"metadata":{"name":"dockerconfigjson","namespace":"prod","uid":"ffff8888-9999-aaaa-bbbb-222233334444"},"type":"kubernetes.io/dockerconfigjson","data":{".dockerconfigjson":"eyJhdXRocyI6eyJyZWdpc3RyeS5wcm9kLmxvY2FsIjp7InVzZXJuYW1lIjoiYWRtaW4iLCJwYXNzd29yZCI6InNpbXVsYXRlZCIsImF1dGgiOiJZV1J0YVc0NmMybHRkV3hoZEdWayJ9fX0="}}]}`
+const kubeSecretsJSON = `{"kind":"SecretList","apiVersion":"v1","metadata":{"resourceVersion":"12345"},"items":[{"metadata":{"name":"db-credentials","namespace":"prod","uid":"cccc3333-dddd-4444-eeee-5555ffff6666"},"type":"Opaque","data":{"username":"YWRtaW4=","password":"c3VwZXJzZWNyZXRwYXNz"}},{"metadata":{"name":"cloud-credentials","namespace":"prod","uid":"dddd4444-eeee-5555-ffff-666600007777"},"type":"Opaque","data":{"access_key":"QUtJQVNJTVVMQVRFREtFWQ==","secret_key":"c2ltdWxhdGVkLXNlY3JldC1rZXk=","region":"dXMtZWFzdC0x"}},{"metadata":{"name":"default-token-x7k2p","namespace":"default","uid":"eeee7777-8888-9999-aaaa-111122223333"},"type":"kubernetes.io/service-account-token","data":{"ca.crt":"LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURDVENDQWZHZ0F3SUJBZ0lVU2ltdWxhdGVkQ0EzMjQKIy0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=","namespace":"ZGVmYXVsdA==","token":"ZXlKaGJHY2lPaUpTVXpJMU5pSXNJblI1Y0NJNklrcFhWQ0o5LmV5SnpkV0lpT2lKemVYTjBaVzA2YzJWeWRtbGpaUzFoWTJOdmRXNTBPa0psWm05eVpTSjkuc2ltdWxhdGVkLXNpZ25hdHVyZQ=="}},{"metadata":{"name":"dockerconfigjson","namespace":"prod","uid":"ffff8888-9999-aaaa-bbbb-222233334444"},"type":"kubernetes.io/dockerconfigjson","data":{".dockerconfigjson":"eyJhdXRocyI6eyJyZWdpc3RyeS5wcm9kLmxvY2FsIjp7InVzZXJuYW1lIjoiYWRtaW4iLCJwYXNzd29yZCI6InNpbXVsYXRlZCIsImF1dGgiOiJZV1J0YVc0NmMybHRkV3hoZEdWayJ9fX0="}},{"metadata":{"name":"telegram-bot-token","namespace":"prod","uid":"aaaa9999-bbbb-cccc-dddd-eeee11112222"},"type":"Opaque","data":{"token":"MTIzNDU2Nzg5OkFBSF9zaW11bGF0ZWRfYm90X3Rva2VuXzdmM2E5YzJl"}}]}`
 
 const kubeNodesJSON = `{"kind":"NodeList","apiVersion":"v1","metadata":{"resourceVersion":"12345"},"items":[{"metadata":{"name":"node-1","uid":"eeee5555-ffff-6666-0000-111122223333","labels":{"kubernetes.io/hostname":"node-1","kubernetes.io/os":"linux"}},"status":{"addresses":[{"type":"InternalIP","address":"10.0.0.5"},{"type":"Hostname","address":"node-1"}],"conditions":[{"type":"Ready","status":"True"}],"nodeInfo":{"kernelVersion":"6.1.0-21-amd64","osImage":"Debian GNU/Linux 12 (bookworm)","containerRuntimeVersion":"containerd://1.7.15","kubeletVersion":"v1.29.4","architecture":"amd64"}}}]}`
 
@@ -33,6 +33,24 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 		extra := map[string]string{}
 		kubeStatus := func(code int, reason, message string) string {
 			return fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":%q,"reason":%q,"code":%d}`, message, reason, code)
+		}
+		if r.Method == http.MethodGet && (p == "/sse" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")) && (p == "/sse" || p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			respond(w, r, l, body, 200, "text/event-stream", mcpSSE, nil)
+			return
+		}
+		if r.Method == http.MethodGet && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			resp := mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, kubernetesMCPServer)
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+			return
+		}
+		if r.Method == http.MethodPost && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/" || p == "/messages") {
+			resp := mcpJSONRPCResponse(body, kubernetesMCPServer)
+			if resp == "" {
+				respond(w, r, l, body, 202, jsonContentType(r), "", nil)
+				return
+			}
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+			return
 		}
 		switch {
 		case r.Method == http.MethodGet && (p == "/" || p == ""):
