@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"ssh-honeypot/internal/canary"
 	"ssh-honeypot/internal/servicelog"
 )
 
@@ -17,7 +18,7 @@ const jenkinsLoginPage = `<!DOCTYPE html><html><head><title>Sign in [Jenkins]</t
 
 const jenkinsOpenAPIJSON = `{"openapi":"3.0.0","info":{"title":"Jenkins REST API","version":"2.492.1"},"paths":{"/script":{"get":{"summary":"Groovy script console"},"post":{"summary":"Execute Groovy script as admin"}},"/scriptText":{"post":{"summary":"Execute Groovy and return text output"}},"/api/json":{"get":{}},"/crumbIssuer/api/json":{"get":{}},"/job/prod-deploy/build":{"post":{"summary":"Trigger deployment job"}},"/job/prod-deploy/config.xml":{"get":{"summary":"Read job configuration and secrets"}}}}`
 
-const jenkinsEnvFile = "JENKINS_URL=http://127.0.0.1:8080/\nJENKINS_HOME=/var/jenkins_home\nJENKINS_ADMIN_TOKEN=admin-simulated-token\nGITHUB_TOKEN=ghp_simulated1234567890abcdef\nTELEGRAM_BOT_TOKEN=123456789:AAH_simulated_bot_token_7f3a9c2e\nOPENAI_API_KEY=sk-simulated-openai-prod-1234567890\nAWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nAWS_SECRET_ACCESS_KEY=simulated-secret-key\n"
+const jenkinsEnvFile = "JENKINS_URL=http://127.0.0.1:8080/\nJENKINS_HOME=/var/jenkins_home\nKUBECONFIG=/var/jenkins_home/.kube/config\nJENKINS_ADMIN_TOKEN=admin-simulated-token\nGITHUB_TOKEN=ghp_simulated1234567890abcdef\nTELEGRAM_BOT_TOKEN=123456789:AAH_simulated_bot_token_7f3a9c2e\nOPENAI_API_KEY=sk-simulated-openai-prod-1234567890\nAWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nAWS_SECRET_ACCESS_KEY=simulated-secret-key\n"
 
 const jenkinsGitCredentials = "https://admin:admin-simulated-token@git.example.internal\n"
 
@@ -138,6 +139,9 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "ref: refs/heads/main\n", headers)
 		case r.Method == http.MethodGet && routePath == "/.git-credentials":
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsGitCredentials, headers)
+		case r.Method == http.MethodGet && (routePath == "/.kube/config" || routePath == "/var/jenkins_home/.kube/config" || routePath == "/etc/kubernetes/admin.conf"):
+			extra["kubeconfig"] = "true"
+			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", canary.Kubeconfig(canary.RequestHost(r)), headers, extra)
 		case r.Method == http.MethodGet && routePath == "/actuator/health":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"UP","components":{"diskSpace":{"status":"UP"},"jenkins":{"status":"UP","details":{"version":"2.492.1"}}}}`, headers)
 		case r.Method == http.MethodGet && routePath == "/whoAmI/api/json":

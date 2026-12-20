@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ssh-honeypot/internal/canary"
 )
 
 func splitPipes(s string) []string {
@@ -1944,7 +1946,7 @@ func catFile(file string, s *Session) (string, bool) {
 		return "/sbin/init\x00", true
 	case strings.HasSuffix(file, "/run/secrets/kubernetes.io/serviceaccount/token") || strings.HasSuffix(file, "/var/run/secrets/kubernetes.io/serviceaccount/token"):
 		if p.ServiceAccount {
-			return fakeServiceAccountToken + "\n", true
+			return canary.KubernetesToken + "\n", true
 		}
 		return "", false
 	case strings.HasSuffix(file, "/secrets/kubernetes.io/serviceaccount/namespace"):

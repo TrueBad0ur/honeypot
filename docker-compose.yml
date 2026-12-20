@@ -26,6 +26,7 @@ services:
     environment:
       VIEWER_USER: ${VIEWER_USER:-admin}
       VIEWER_PASSWORD: ${VIEWER_PASSWORD:?set VIEWER_PASSWORD in .env}
+      HONEYPOT_PUBLIC_HOST: ${HONEYPOT_PUBLIC_HOST:-}
     healthcheck:
       test: ["CMD-SHELL", "nc -w 1 127.0.0.1 2222 < /dev/null"]
       interval: 30s

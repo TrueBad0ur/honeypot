@@ -38,6 +38,15 @@
   .card-value { font-size:20px; font-weight:700; margin-top:2px; }
   .card-sub { font-size:11px; color:var(--muted); margin-top:3px; }
   .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; padding-bottom:12px; }
+  .canary-panel { background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--warn); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
+  .canary-panel h3 { margin:0; display:flex; align-items:center; gap:8px; color:var(--warn); }
+  .canary-hits { display:grid; gap:4px; max-height:190px; overflow:auto; margin-top:6px; }
+  .canary-hit { display:grid; grid-template-columns:140px minmax(0,1fr) auto; gap:10px; align-items:start; padding:5px 0; border-top:1px solid var(--border); font-size:12px; }
+  .canary-hit:first-child { border-top:0; }
+  .canary-hit-main { min-width:0; overflow-wrap:anywhere; }
+  .canary-hit-id { color:var(--fg); font-weight:600; }
+  .canary-hit-target { color:var(--muted); }
+  @media (max-width:720px) { .canary-hit { grid-template-columns:1fr; gap:2px; } }
   .chart { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; min-width:0; }
   .chart-body { max-height:260px; overflow:auto; }
   .chart.map-chart { grid-column:span 2; }
@@ -194,6 +203,10 @@
     <div class="card"><div class="card-label">Countries</div><div class="card-value" id="stat-countries">—</div></div>
     <div class="card"><div class="card-label">Artifact types</div><div class="card-value" id="stat-artifacts">—</div></div>
     <div class="card"><div class="card-label">Disk free</div><div class="card-value" id="stat-disk-free">—</div><div class="card-sub" id="stat-disk-detail"></div></div>
+  </div>
+  <div class="canary-panel" id="canary-panel">
+    <h3>Canary token reuse <span class="badge" id="canary-count">0</span></h3>
+    <div class="canary-hits" id="canary-hits"><div class="muted">Loading…</div></div>
   </div>
   <div class="charts">
     <div class="chart"><h3>By service</h3><div class="chart-body" id="chart-service"></div></div>
@@ -1047,6 +1060,7 @@ async function loadFirstPage(isLive) {
     }
     setShownStatus();
     scheduleStats(seq);
+    loadCanary();
   } catch (err) {
     if (seq === state.querySeq) setStatus('Error: ' + (err && err.message ? err.message : String(err)));
   } finally {
@@ -1261,6 +1275,53 @@ function renderStatsError(message) {
     box.textContent = '';
     box.appendChild(el('div', 'Error: ' + message, 'muted'));
   });
+}
+
+function renderCanaryHits(events) {
+  const box = $('canary-hits');
+  if (!box) return;
+  box.textContent = '';
+  $('canary-count').textContent = String(events.length);
+  if (!events.length) {
+    box.appendChild(el('div', 'No token reuse detected yet. Planted tokens are watched on every HTTP service.', 'muted'));
+    return;
+  }
+  events.forEach(ev => {
+    const extra = ev.extra || {};
+    const row = el('div', null, 'canary-hit');
+    const time = el('div', fmtLocal(ev.time), 'muted');
+    if (ev.time) time.title = 'UTC ' + fmtUTC(ev.time);
+    row.appendChild(time);
+    const main = el('div', null, 'canary-hit-main');
+    const tokenLine = el('div', null, '');
+    tokenLine.appendChild(el('span', extra.canary_id || 'canary-token', 'canary-hit-id'));
+    const kind = extra.canary_kind ? ' · ' + extra.canary_kind : '';
+    const source = extra.canary_source ? ' · ' + extra.canary_source : '';
+    tokenLine.appendChild(document.createTextNode(kind + source));
+    if (extra.canary_description) tokenLine.title = extra.canary_description;
+    main.appendChild(tokenLine);
+    const target = [extra.target_service || '', extra.target_method || ev.method || '', extra.target_path || ev.path || ''].filter(Boolean).join(' ');
+    main.appendChild(el('div', target, 'canary-hit-target'));
+    row.appendChild(main);
+    const ip = [ev.remote_ip || '—', ev.country || ''].filter(Boolean).join(' · ');
+    row.appendChild(el('div', ip, 'muted'));
+    box.appendChild(row);
+  });
+}
+
+async function loadCanary() {
+  try {
+    const res = await fetch('/api/logs?service=canary&limit=12', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    renderCanaryHits(Array.isArray(data.events) ? data.events : []);
+  } catch (err) {
+    const box = $('canary-hits');
+    if (box) {
+      box.textContent = '';
+      box.appendChild(el('div', 'Canary panel error: ' + (err && err.message ? err.message : String(err)), 'muted'));
+    }
+  }
 }
 
 async function loadStats(seq) {

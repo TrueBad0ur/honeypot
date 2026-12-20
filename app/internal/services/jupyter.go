@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"ssh-honeypot/internal/canary"
 	"ssh-honeypot/internal/servicelog"
 )
 
@@ -85,7 +86,7 @@ func jupyterFileContent(target string) (string, bool) {
 	}
 	switch target {
 	case "/secrets.env":
-		return "AWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nAWS_SECRET_ACCESS_KEY=simulated-secret-key\nOPENAI_API_KEY=sk-simulated-openai-prod-1234567890\nDATABASE_URL=postgres://admin:simulated-secret@db:5432/prod\nJUPYTER_TOKEN=simulated-token-7f3a9c2e\n", true
+		return "AWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nAWS_SECRET_ACCESS_KEY=simulated-secret-key\nOPENAI_API_KEY=sk-simulated-openai-prod-1234567890\nDATABASE_URL=postgres://admin:simulated-secret@db:5432/prod\nJUPYTER_TOKEN=simulated-token-7f3a9c2e\nKUBERNETES_TOKEN=" + canary.KubernetesToken + "\n", true
 	case "/cloud-credentials.json":
 		return `{"type":"service_account","project_id":"ml-prod-4821","private_key_id":"simulated-key-id","private_key":"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC...simulated...\n-----END PRIVATE KEY-----\n","client_email":"ml-pipeline@ml-prod-4821.iam.gserviceaccount.com"}`, true
 	case "/deploy-key.pem":
@@ -149,6 +150,12 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(p, "/api/") {
 			if target, ok := jupyterFileTarget(p); ok {
+				if target == "/root/.kube/config" || target == "/home/jovyan/.kube/config" || target == "/etc/kubernetes/admin.conf" {
+					extra["traversal"] = "true"
+					extra["kubeconfig"] = "true"
+					respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", canary.Kubeconfig(canary.RequestHost(r)), nil, extra)
+					return
+				}
 				if content, ok := jupyterFileContent(target); ok {
 					extra["traversal"] = "true"
 					respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", content, nil, extra)

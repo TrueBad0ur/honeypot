@@ -55,7 +55,7 @@ Every event also has a short `fingerprint` (service/IP/protocol/method/path/body
 Open `https://<server-ip>:5/`, accept the self-signed certificate, and log in with `VIEWER_USER` / `VIEWER_PASSWORD`.
 
 Features:
-- filters: service (all 12 log types), date range, IP, country, User-Agent, method, HTTP status, artifact type, extra field text, full-text search
+- filters: service (all service log types), date range, IP, country, User-Agent, method, HTTP status, artifact type, extra field text, full-text search
 - aggregate repeated events (`xN` badge + first/last seen) while keeping raw logs intact
 - pagination (`Load More`), live refresh mode (5s)
 - charts/stats: totals, per-service, per-country, per-day, artifact types, top IPs, and a clickable world map heatmap of requests by country that follows the active filters (rebuilt after the log table on Apply/live refresh; clicking a country filters it, clicking it again or using Clear removes the country filter)
@@ -64,6 +64,7 @@ Features:
 - expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint
 - export matching events to JSON or CSV
 - viewer login audit: failed/successful Basic Auth attempts logged to `viewer.jsonl`
+- canary panel: shows recent reuse of planted credentials (Kubernetes kubeconfig/service account tokens, Jenkins/GitHub/Telegram/OpenAI tokens, Jupyter/LiteLLM/etcd tokens) on any HTTP service; hits are also recorded as `canary` events
 
 ## Running with Docker Compose
 
@@ -72,6 +73,7 @@ Create `.env` next to `docker-compose.yml` (not committed):
 ```sh
 VIEWER_USER=admin
 VIEWER_PASSWORD=change-me-please
+HONEYPOT_PUBLIC_HOST=185.210.153.154
 ```
 
 Optional GeoIP/ASN data (server downloads, not committed):
@@ -89,6 +91,8 @@ docker compose up -d --build
 ```
 
 Compose publishes the ports in the table above and mounts `app/keys/`, `app/logs/` and `app/geoip/`.
+
+`HONEYPOT_PUBLIC_HOST` controls the host written into planted kubeconfig files (`~/.kube/config`, `/root/.kube/config`, `/etc/kubernetes/admin.conf`, Jenkins/Jupyter/MCP kubeconfig endpoints). Set it to the server's public IP/domain so a stolen kubeconfig points back to the honeypot's Kubernetes API on port `6443`; when an attacker replays the planted bearer token or any other planted credential against any HTTP service, the request is logged as a `canary` event and appears in the viewer's **Canary token reuse** panel.
 
 The container runs as UID `1000`; when creating the mounted directories manually on the host, make sure they are writable by that UID (`chown -R 1000:1000 app/keys app/logs app/geoip`).
 

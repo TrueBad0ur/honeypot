@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"ssh-honeypot/internal/canary"
 )
 
 const maxVirtualFile = 256 << 10
@@ -71,6 +73,13 @@ func NewSession(username, hostname string, p Persona) *Session {
 	}
 	seedRivalMinerArtifacts(s)
 	s.Dirs[path.Join(home, ".ssh")] = true
+	s.Dirs[path.Join(home, ".kube")] = true
+	s.Dirs["/root/.kube"] = true
+	s.Dirs["/etc/kubernetes"] = true
+	kubeconfig := canary.Kubeconfig(canary.PublicHost())
+	s.Files[path.Join(home, ".kube", "config")] = kubeconfig
+	s.Files["/root/.kube/config"] = kubeconfig
+	s.Files["/etc/kubernetes/admin.conf"] = kubeconfig
 	return s
 }
 

@@ -3,6 +3,8 @@ package shell
 import (
 	"strings"
 	"testing"
+
+	"ssh-honeypot/internal/canary"
 )
 
 func TestRouterShellEscapeCommands(t *testing.T) {
@@ -444,6 +446,28 @@ func TestBotLoaderSimulation(t *testing.T) {
 		if got := sub.Emulate("cat /tmp/.botid"); got != simulatedBotID {
 			t.Errorf("%s botid = %q", tc.name, got)
 		}
+	}
+}
+
+func TestKubeconfigCanaryInShell(t *testing.T) {
+	t.Setenv("HONEYPOT_PUBLIC_HOST", "185.210.153.154")
+	p := personas[0]
+	s := NewSession("root", p.Hostname, p)
+	for _, file := range []string{"/root/.kube/config", "/etc/kubernetes/admin.conf"} {
+		got := s.Emulate("cat " + file)
+		if !strings.Contains(got, "server: https://185.210.153.154:6443") || !strings.Contains(got, "token: "+canary.KubernetesToken) {
+			t.Fatalf("cat %s = %q", file, got)
+		}
+	}
+	var k8s Persona
+	for _, p := range personas {
+		if p.Container == "kube" {
+			k8s = p
+		}
+	}
+	ks := NewSession("root", "", k8s)
+	if got := ks.Emulate("cat /run/secrets/kubernetes.io/serviceaccount/token"); got != canary.KubernetesToken+"\n" {
+		t.Fatalf("serviceaccount token = %q", got)
 	}
 }
 
