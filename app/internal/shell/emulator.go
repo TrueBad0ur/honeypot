@@ -436,7 +436,16 @@ func (s *Session) emulateDepth(line string, depth int) string {
 	var frames []controlFrame
 	for _, ln := range strings.Split(line, "\n") {
 		for _, part := range splitLogical(ln) {
-			seg := strings.TrimSpace(s.expandVars(part.cmd))
+			rawPart := strings.TrimSpace(part.cmd)
+			if name, body, ok := parseShellFunctionDef(rawPart); ok {
+				skipOp := (part.op == "&&" && s.LastExit != 0) || (part.op == "||" && s.LastExit == 0)
+				if !skipOp && framesActive(frames) {
+					s.Functions[name] = body
+					s.LastExit = 0
+				}
+				continue
+			}
+			seg := strings.TrimSpace(s.expandVars(rawPart))
 			if seg == "" {
 				continue
 			}
@@ -541,6 +550,174 @@ func (s *Session) emulateDepth(line string, depth int) string {
 		}
 	}
 	return out.String()
+}
+
+func parseShellFunctionDef(seg string) (string, string, bool) {
+	seg = strings.TrimSpace(seg)
+	if strings.HasPrefix(seg, "function ") {
+		seg = strings.TrimSpace(seg[len("function "):])
+	}
+	i := 0
+	for i < len(seg) {
+		c := seg[i]
+		if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9' {
+			i++
+			continue
+		}
+		break
+	}
+	if i == 0 {
+		return "", "", false
+	}
+	name := seg[:i]
+	rest := strings.TrimSpace(seg[i:])
+	if !strings.HasPrefix(rest, "(") {
+		return "", "", false
+	}
+	rest = strings.TrimSpace(rest[1:])
+	if !strings.HasPrefix(rest, ")") {
+		return "", "", false
+	}
+	rest = strings.TrimSpace(rest[1:])
+	if len(rest) < 2 || rest[0] != '{' || rest[len(rest)-1] != '}' {
+		return "", "", false
+	}
+	return name, strings.TrimSpace(rest[1 : len(rest)-1]), true
+}
+
+func findArithmeticEnd(s string, start int) (int, bool) {
+	depth := 1
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth == 1 {
+				if i+1 < len(s) && s[i+1] == ')' {
+					return i, true
+				}
+				return 0, false
+			}
+			depth--
+		}
+	}
+	return 0, false
+}
+
+type arithmeticParser struct {
+	s string
+	i int
+}
+
+func (p *arithmeticParser) skipSpaces() {
+	for p.i < len(p.s) && (p.s[p.i] == ' ' || p.s[p.i] == '\t') {
+		p.i++
+	}
+}
+
+func (p *arithmeticParser) parseExpr() (int64, bool) {
+	left, ok := p.parseTerm()
+	if !ok {
+		return 0, false
+	}
+	for {
+		p.skipSpaces()
+		if p.i >= len(p.s) || (p.s[p.i] != '+' && p.s[p.i] != '-') {
+			return left, true
+		}
+		op := p.s[p.i]
+		p.i++
+		right, ok := p.parseTerm()
+		if !ok {
+			return 0, false
+		}
+		if op == '+' {
+			left += right
+		} else {
+			left -= right
+		}
+	}
+}
+
+func (p *arithmeticParser) parseTerm() (int64, bool) {
+	left, ok := p.parseFactor()
+	if !ok {
+		return 0, false
+	}
+	for {
+		p.skipSpaces()
+		if p.i >= len(p.s) || (p.s[p.i] != '*' && p.s[p.i] != '/' && p.s[p.i] != '%') {
+			return left, true
+		}
+		op := p.s[p.i]
+		p.i++
+		right, ok := p.parseFactor()
+		if !ok {
+			return 0, false
+		}
+		switch op {
+		case '*':
+			left *= right
+		case '/':
+			if right == 0 {
+				return 0, false
+			}
+			left /= right
+		case '%':
+			if right == 0 {
+				return 0, false
+			}
+			left %= right
+		}
+	}
+}
+
+func (p *arithmeticParser) parseFactor() (int64, bool) {
+	p.skipSpaces()
+	if p.i >= len(p.s) {
+		return 0, false
+	}
+	switch p.s[p.i] {
+	case '+':
+		p.i++
+		return p.parseFactor()
+	case '-':
+		p.i++
+		v, ok := p.parseFactor()
+		return -v, ok
+	case '(':
+		p.i++
+		v, ok := p.parseExpr()
+		if !ok {
+			return 0, false
+		}
+		p.skipSpaces()
+		if p.i >= len(p.s) || p.s[p.i] != ')' {
+			return 0, false
+		}
+		p.i++
+		return v, true
+	default:
+		start := p.i
+		for p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' {
+			p.i++
+		}
+		if p.i == start {
+			return 0, false
+		}
+		v, err := strconv.ParseInt(p.s[start:p.i], 10, 64)
+		return v, err == nil
+	}
+}
+
+func evalShellArithmetic(expr string) (int64, bool) {
+	p := &arithmeticParser{s: strings.TrimSpace(expr)}
+	v, ok := p.parseExpr()
+	p.skipSpaces()
+	if !ok || p.i != len(p.s) {
+		return 0, false
+	}
+	return v, true
 }
 
 func (s *Session) emulatePipeline(seg string, depth int) string {
@@ -743,6 +920,13 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	} else if cmd == "sendmail" {
 		return ""
 	}
+	if body, ok := s.Functions[rawCmd]; ok {
+		saved := s.Positional
+		s.Positional = append([]string(nil), restArgs...)
+		out := s.emulateDepth(body, depth+1)
+		s.Positional = saved
+		return out
+	}
 
 	switch cmd {
 	case "for", "do", "done", "if", "then", "fi", "else", "elif", "while", "until",
@@ -792,6 +976,11 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	case "false":
 		s.LastExit = 1
 		return ""
+	case "set":
+		if len(restArgs) > 0 && restArgs[0] == "--" {
+			s.Positional = append([]string(nil), restArgs[1:]...)
+		}
+		return ""
 	case "test", "[":
 		targs := restArgs
 		if cmd == "[" && len(targs) > 0 && targs[len(targs)-1] == "]" {
@@ -808,8 +997,33 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		"lsattr", "lockr", "insmod", "rmmod", "modprobe", "sysctl",
 		"swapon", "swapoff", "ufw", "firewall-cmd", "nft", "timedatectl",
 		"hostnamectl", "locale", "stty", "tput", "reset", "reboot", "shutdown",
-		"poweroff", "telinit", "tftp", "ftp", "scp", "sftp", "nc", "ncat",
-		"socat", "tcpdump", "tar", "gzip", "gunzip", "xz":
+		"poweroff", "telinit", "ftp", "scp", "sftp",
+		"socat", "tcpdump", "tar", "gzip", "xz":
+		return ""
+	case "tftp":
+		target := flagValue(restArgs, "-l", "--local-file")
+		if target != "" {
+			s.WriteFile(target, fakeBinaryContent, false)
+		}
+		return ""
+	case "nc", "ncat":
+		if hasFlag(restArgs, "l") || strings.Contains(" "+seg+" ", " -l ") {
+			return ""
+		}
+		if len(nonFlagArgs(restArgs)) >= 2 {
+			return fakeBinaryContent
+		}
+		return ""
+	case "gunzip":
+		files := nonFlagArgs(restArgs)
+		if len(files) > 0 {
+			if data, ok := s.ReadFile(files[0]); ok {
+				if strings.HasSuffix(strings.ToLower(files[0]), ".gz") {
+					return fakeBinaryContent
+				}
+				return data
+			}
+		}
 		return ""
 	case "history":
 		if hasFlag(restArgs, "c") {
@@ -1280,7 +1494,9 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 	default:
 		if strings.HasPrefix(rawCmd, "./") || strings.HasPrefix(rawCmd, "/") || strings.HasSuffix(rawCmd, ".sh") || strings.HasSuffix(rawCmd, ".bin") {
 			if content, ok := s.ReadFile(rawCmd); ok {
-				if isBinaryData(content) {
+				abs := s.ResolvePath(rawCmd)
+				if isBinaryData(content) || isBotPayloadPath(abs) {
+					s.simulatePayloadRun(abs)
 					return ""
 				}
 				return s.emulateDepth(content, depth+1)
@@ -1955,10 +2171,16 @@ func fakePayload(u, seg string) string {
 	if strings.Contains(u, ".txt") || strings.Contains(u, ".py") {
 		return "#!/usr/bin/env python3\nprint('ok')\n"
 	}
-	if strings.HasSuffix(u, ".bin") || strings.Contains(u, "mirai") || strings.Contains(u, "xmrig") {
+	base := urlBaseName(u)
+	lowBase := strings.ToLower(base)
+	lowURL := strings.ToLower(u)
+	if strings.HasSuffix(lowBase, ".gz") || strings.HasSuffix(lowURL, ".gz") {
+		return "\x1f\x8b\x08\x00SIMULATED-GZIP\n"
+	}
+	if strings.HasSuffix(u, ".bin") || strings.Contains(lowURL, "mirai") || strings.Contains(lowURL, "xmrig") ||
+		strings.Contains(lowBase, "bot_") || strings.HasPrefix(lowBase, "bot") || strings.HasPrefix(lowBase, "b.") {
 		return "\x7fELF\x02\x01\x01\x00SIMULATED-PAYLOAD\n"
 	}
-	base := urlBaseName(u)
 	if base != "index.html" && !strings.Contains(base, ".") {
 		return "\x7fELF\x02\x01\x01\x00SIMULATED-PAYLOAD\n"
 	}
@@ -2157,7 +2379,39 @@ func dfOutput(p Persona) string {
 		fmt.Sprintf("%dM", p.MemTotalMB/2) + "     0M    ...   0% /run\n/dev/shm        " + fmt.Sprintf("%dM", p.MemTotalMB/4) + "     0M   ...   0% /dev/shm\n"
 }
 
-const fakeBinaryContent = "\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00>\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00/lib64/ld-linux-x86-64.so.2\x00libc.so.6\x00libpcre2-8.so.0\x00libselinux.so.1\x00GNU\x00"
+const fakeBinaryContent = "\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00>\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00/lib64/ld-linux-x86-64.so.2\x00libc.so.6\x00libpcre2-8.so.0\x00libselinux.so.1\x00GNU\x00"
+
+const (
+	simulatedBotID  = "b7f3a9c2e4d1a8f65c0e9d7b3a2f"
+	simulatedBotPID = "1835379"
+)
+
+func isBotPayloadPath(abs string) bool {
+	dir := pathpkg.Dir(abs)
+	if dir != "/tmp" && dir != "/var/tmp" && dir != "/dev/shm" {
+		return false
+	}
+	base := pathpkg.Base(abs)
+	return base == "b" || strings.HasPrefix(base, "b.") || strings.HasPrefix(base, "b_") || strings.HasPrefix(base, "bot")
+}
+
+func (s *Session) simulatePayloadRun(abs string) {
+	if !isBotPayloadPath(abs) {
+		return
+	}
+	if _, exists := s.Files["/tmp/.botid"]; !exists {
+		s.Files["/tmp/.botid"] = simulatedBotID
+	}
+	if _, exists := s.Files["/tmp/.botpid"]; !exists {
+		s.Files["/tmp/.botpid"] = simulatedBotPID + "\n"
+	}
+	base := pathpkg.Base(abs)
+	if _, exists := s.Processes[base]; !exists {
+		if pid, err := strconv.Atoi(simulatedBotPID); err == nil {
+			s.Processes[base] = pid
+		}
+	}
+}
 
 func isSystemBinaryPath(file string) bool {
 	for _, prefix := range []string{"/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/", "/usr/local/bin/", "/usr/local/sbin/"} {

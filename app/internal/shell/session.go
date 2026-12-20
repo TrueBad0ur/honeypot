@@ -3,6 +3,7 @@ package shell
 import (
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -28,6 +29,9 @@ type Session struct {
 	Processes      map[string]int
 	LastExit       int
 	HistoryCleared bool
+	ShellPID       int
+	Positional     []string
+	Functions      map[string]string
 }
 
 func NewSession(username, hostname string, p Persona) *Session {
@@ -52,6 +56,8 @@ func NewSession(username, hostname string, p Persona) *Session {
 			"java":  2211,
 			"xmrig": 2444,
 		},
+		ShellPID:  1402,
+		Functions: map[string]string{},
 		Env: map[string]string{
 			"USER":     username,
 			"LOGNAME":  username,
@@ -187,7 +193,40 @@ func (s *Session) expandVars(input string) string {
 				i++
 				continue
 			}
+			if i+1 < len(input) && input[i+1] == '$' {
+				b.WriteString(itoa(s.ShellPID))
+				i++
+				continue
+			}
+			if i+1 < len(input) && input[i+1] == '#' {
+				b.WriteString(itoa(len(s.Positional)))
+				i++
+				continue
+			}
+			if i+1 < len(input) && (input[i+1] == '@' || input[i+1] == '*') {
+				b.WriteString(strings.Join(s.Positional, " "))
+				i++
+				continue
+			}
+			if i+2 < len(input) && input[i+1] == '(' && input[i+2] == '(' {
+				if end, ok := findArithmeticEnd(input, i+3); ok {
+					if val, ok := evalShellArithmetic(input[i+3 : end]); ok {
+						b.WriteString(strconv.FormatInt(val, 10))
+						i = end + 1
+						continue
+					}
+				}
+			}
+			if i+1 < len(input) && input[i+1] >= '0' && input[i+1] <= '9' {
+				idx := int(input[i+1] - '0')
+				if idx > 0 && idx <= len(s.Positional) {
+					b.WriteString(s.Positional[idx-1])
+				}
+				i++
+				continue
+			}
 			name := ""
+			positional := -1
 			if i+1 < len(input) && input[i+1] == '{' {
 				end := strings.IndexByte(input[i+2:], '}')
 				if end >= 0 {
@@ -205,6 +244,23 @@ func (s *Session) expandVars(input string) string {
 				}
 			}
 			if name != "" {
+				if idx, err := strconv.Atoi(name); err == nil {
+					positional = idx
+				}
+				if positional > 0 {
+					if positional <= len(s.Positional) {
+						b.WriteString(s.Positional[positional-1])
+					}
+					continue
+				}
+				if name == "#" {
+					b.WriteString(itoa(len(s.Positional)))
+					continue
+				}
+				if name == "@" || name == "*" {
+					b.WriteString(strings.Join(s.Positional, " "))
+					continue
+				}
 				b.WriteString(s.Env[name])
 				continue
 			}
@@ -324,6 +380,7 @@ func splitLogical(s string) []logicalPart {
 	}
 	inSingle, inDouble := false, false
 	parenDepth := 0
+	braceDepth := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch c {
@@ -353,21 +410,31 @@ func splitLogical(s string) []logicalPart {
 				parenDepth--
 			}
 			current.WriteByte(c)
+		case '{':
+			if !inSingle && !inDouble {
+				braceDepth++
+			}
+			current.WriteByte(c)
+		case '}':
+			if !inSingle && !inDouble && braceDepth > 0 {
+				braceDepth--
+			}
+			current.WriteByte(c)
 		case ';':
-			if !inSingle && !inDouble && parenDepth == 0 {
+			if !inSingle && !inDouble && parenDepth == 0 && braceDepth == 0 {
 				emit(";")
 			} else {
 				current.WriteByte(c)
 			}
 		case '&':
-			if !inSingle && !inDouble && parenDepth == 0 && i+1 < len(s) && s[i+1] == '&' {
+			if !inSingle && !inDouble && parenDepth == 0 && braceDepth == 0 && i+1 < len(s) && s[i+1] == '&' {
 				i++
 				emit("&&")
 			} else {
 				current.WriteByte(c)
 			}
 		case '|':
-			if !inSingle && !inDouble && parenDepth == 0 && i+1 < len(s) && s[i+1] == '|' {
+			if !inSingle && !inDouble && parenDepth == 0 && braceDepth == 0 && i+1 < len(s) && s[i+1] == '|' {
 				i++
 				emit("||")
 			} else {
