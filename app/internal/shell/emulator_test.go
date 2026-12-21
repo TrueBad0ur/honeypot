@@ -452,6 +452,24 @@ func TestBotLoaderSimulation(t *testing.T) {
 	}
 }
 
+func TestShellBehaviorProbeSimulation(t *testing.T) {
+	s := NewSession("root", "box", personas[0])
+	probe := "export PATH=$PATH\nfilter_output=$( echo '===SHELL_BEHAVIOR==='; echo '===DONE===' )\necho \"UNAME:x\"\necho \"FILTER:$filter_output\""
+	got := s.Emulate(probe)
+	for _, want := range []string{
+		"UNAME:Linux box",
+		"ARCH:x86_64",
+		"FILTER:===SHELL_BEHAVIOR===\npath_err=bash: line 1: ./xxxxxx: No such file or directory\ncmd_err=bash: line 1: xxxxxx: command not found\nexecute_err=xxxxxx\n===DONE===\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("shell behavior probe missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "command not found\nbash:") || strings.Contains(got, "FILTER:$(") {
+		t.Fatalf("shell behavior probe leaked parser errors: %q", got)
+	}
+}
+
 func TestKubeconfigCanaryInShell(t *testing.T) {
 	t.Setenv("HONEYPOT_PUBLIC_HOST", "185.210.153.154")
 	p := personas[0]

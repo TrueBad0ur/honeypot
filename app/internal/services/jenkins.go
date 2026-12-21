@@ -22,6 +22,28 @@ const jenkinsEnvFile = "JENKINS_URL=http://127.0.0.1:8080/\nJENKINS_HOME=/var/je
 
 const jenkinsPasswdFile = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\njenkins:x:1000:1000:Jenkins:/var/jenkins_home:/bin/bash\n"
 
+const jenkinsDatabaseFile = "production:\n  adapter: postgresql\n  host: db.prod.internal\n  database: prod\n  username: admin\n  password: simulated-secret\n"
+
+const jenkinsAppJSON = `{"env":"production","database_url":"postgres://admin:simulated-secret@db:5432/prod","jwt_secret":"simulated-jwt-secret","api_key":"sk-simulated-app-key","admin_token":"admin-simulated-token"}`
+
+func jenkinsConfigForPath(decodedPath string) (string, bool) {
+	base := decodedPath
+	if i := strings.LastIndexByte(base, '/'); i >= 0 {
+		base = base[i+1:]
+	}
+	base = strings.ToLower(base)
+	if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".env") {
+		return jenkinsEnvFile, true
+	}
+	switch base {
+	case "database.yml", "database.yaml":
+		return jenkinsDatabaseFile, true
+	case "app.json":
+		return jenkinsAppJSON, true
+	}
+	return "", false
+}
+
 func jenkinsFormValue(body, key string) string {
 	if vals, err := url.ParseQuery(body); err == nil {
 		return vals.Get(key)
@@ -74,6 +96,11 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			if strings.HasSuffix(lowDecoded, "/etc/passwd") || strings.Contains(lowDecoded, "etc/passwd") {
 				extra["traversal"] = "true"
 				respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsPasswdFile, headers, extra)
+				return
+			}
+			if content, ok := jenkinsConfigForPath(decodedPath); ok {
+				extra["config_file"] = "true"
+				respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", content, headers, extra)
 				return
 			}
 			if content, ok := canaryFileForPath(decodedPath, canary.RequestHost(r)); ok {

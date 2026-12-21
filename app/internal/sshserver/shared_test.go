@@ -73,6 +73,19 @@ func TestSaveUploadStoredAndDeduped(t *testing.T) {
 	}
 }
 
+func TestSharedUploadVisibleAfterSessionCreated(t *testing.T) {
+	s := &Server{}
+	st := shell.NewSession("root", "box", shell.PersonaForSession("seed-late"))
+	st.RemoteIP = "203.0.113.55"
+	// The command session is opened before the concurrent SCP upload finishes.
+	s.applySharedUploads(st.RemoteIP, st)
+	s.rememberUpload(st.RemoteIP, "/var/tmp/ZmDTXlne", fakeUploadedBinary)
+	out := s.emulateCommand(st, "cd /var/tmp && chmod +x ZmDTXlne && ./ZmDTXlne >/dev/null 2>&1 & disown")
+	if out != "" {
+		t.Fatalf("late shared upload execution = %q", out)
+	}
+}
+
 func TestSharedUploadVisibleAcrossSessions(t *testing.T) {
 	s := &Server{}
 	s.rememberUpload("203.0.113.9", "/var/tmp/payload", fakeUploadedBinary)

@@ -97,6 +97,29 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 		headers := map[string]string{"Api-Version": "1.45", "Docker-Experimental": "false", "Ostype": "linux"}
 		extra := map[string]string{}
 
+		if r.Method == http.MethodGet && p == "/favicon.ico" {
+			respond(w, r, l, body, 204, "image/x-icon", "", headers)
+			return
+		}
+		if r.Method == http.MethodGet && (p == "/sse" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")) && (p == "/sse" || p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			respondExtra(w, r, l, body, 200, "text/event-stream", mcpSSE, headers, extra)
+			return
+		}
+		if r.Method == http.MethodGet && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			resp := mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, dockerMCPServer)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
+			return
+		}
+		if r.Method == http.MethodPost && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			resp := mcpJSONRPCResponse(body, dockerMCPServer)
+			if resp == "" {
+				respondExtra(w, r, l, body, 202, jsonContentType(r), "", headers, extra)
+				return
+			}
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
+			return
+		}
+
 		switch {
 		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/" || p == ""):
 			respBody := `{"message":"Docker Engine API","version":"26.1.5","api_version":"1.45","auth":"token","containers":2,"endpoints":["/containers/json","/images/json","/secrets","/swarm","/events","/auth"]}`

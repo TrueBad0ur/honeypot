@@ -210,6 +210,16 @@ func (s *Server) applySharedUploads(ip string, st *shell.Session) {
 	s.applySharedUploadsLocked(ip, st)
 }
 
+// emulateCommand refreshes uploads remembered by concurrent SCP/SFTP sessions
+// before running a command, so an uploaded payload is visible to later exec
+// sessions from the same attacker IP.
+func (s *Server) emulateCommand(st *shell.Session, line string) string {
+	if st != nil && st.RemoteIP != "" {
+		s.applySharedUploads(st.RemoteIP, st)
+	}
+	return st.Emulate(line)
+}
+
 func (s *Server) dropConnection(key string) {
 	s.mu.Lock()
 	delete(s.state, key)
@@ -458,7 +468,7 @@ func (s *Server) fakeTerminal(sess ssh.Session, state *shell.Session, commands, 
 			return
 		}
 		t0 := time.Now()
-		output := state.Emulate(raw)
+		output := s.emulateCommand(state, raw)
 		dur := time.Since(t0)
 		if output != "" {
 			_, _ = sess.Write([]byte(output))
@@ -491,7 +501,7 @@ func (s *Server) fakeTerminal(sess ssh.Session, state *shell.Session, commands, 
 			return
 		}
 		t0 := time.Now()
-		output := state.Emulate(line)
+		output := s.emulateCommand(state, line)
 		dur := time.Since(t0)
 		if output != "" {
 			_, _ = t.Write([]byte(output))

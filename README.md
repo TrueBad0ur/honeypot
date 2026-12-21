@@ -64,7 +64,7 @@ Features:
 - expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint
 - export matching events to JSON or CSV
 - viewer login audit: failed/successful Basic Auth attempts logged to `viewer.jsonl`
-- canary panel: shows recent reuse of planted credentials (Kubernetes kubeconfig/service account tokens, Docker registry/auth tokens, etcd credentials, Jenkins/GitHub/Telegram/OpenAI tokens, Jupyter/LiteLLM tokens) on any HTTP service; hits are also recorded as `canary` events
+- canary panel: shows recent reuse of planted credentials (Kubernetes kubeconfig/service account tokens, Docker registry/auth tokens, etcd credentials, Jenkins/GitHub/Telegram/OpenAI tokens, Jupyter/LiteLLM tokens) on any HTTP service; hits are also recorded as `canary` events. Click a hit to filter the log table to the target service/IP/time window and expand the matching request details
 
 ## Running with Docker Compose
 

@@ -92,7 +92,7 @@ func TestViewerAuthAndLogs(t *testing.T) {
 	if mapRec.Code != 200 || !strings.Contains(mapRec.Header().Get("Content-Type"), "javascript") || !strings.Contains(mapRec.Body.String(), `"US"`) {
 		t.Fatalf("world map script = %d %q %s", mapRec.Code, mapRec.Header().Get("Content-Type"), mapRec.Body.String()[:80])
 	}
-	if !strings.Contains(rec.Body.String(), `src="/worldmap.js"`) || !strings.Contains(rec.Body.String(), `id="chart-map"`) || !strings.Contains(rec.Body.String(), `id="canary-panel"`) {
+	if !strings.Contains(rec.Body.String(), `src="/worldmap.js"`) || !strings.Contains(rec.Body.String(), `id="chart-map"`) || !strings.Contains(rec.Body.String(), `id="canary-panel"`) || !strings.Contains(rec.Body.String(), `openCanaryTarget`) || !strings.Contains(rec.Body.String(), `canary-hit-open`) {
 		t.Fatalf("index missing world map or canary wiring")
 	}
 

@@ -3,6 +3,8 @@ package services
 import (
 	"strings"
 	"testing"
+
+	"ssh-honeypot/internal/canary"
 )
 
 func TestBotProbeRoutes(t *testing.T) {
@@ -78,6 +80,22 @@ func TestBotProbeRoutes(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Docker Engine API") {
 		t.Fatalf("docker root = %d %s", rec.Code, rec.Body.String())
 	}
+	rec = request(t, docker, "GET", "/favicon.ico", "")
+	if rec.Code != 204 {
+		t.Fatalf("docker favicon = %d", rec.Code)
+	}
+	rec = request(t, docker, "GET", "/sse", "")
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("docker sse = %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	rec = request(t, docker, "GET", "/mcp", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "docker-engine") || !strings.Contains(rec.Body.String(), "docker_inspect_secret") {
+		t.Fatalf("docker mcp = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, docker, "POST", "/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"docker_inspect_secret","arguments":{"name":"registry_token"}}}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), canary.DockerToken) {
+		t.Fatalf("docker mcp secret = %d %s", rec.Code, rec.Body.String())
+	}
 	rec = request(t, docker, "POST", "/v1.26/containers/abc123/attach?stderr=1&stdout=1&stream=1", "")
 	if rec.Code != 101 {
 		t.Fatalf("docker attach = %d %s", rec.Code, rec.Body.String())
@@ -124,6 +142,11 @@ func TestJenkinsAndKubernetesAdaptations(t *testing.T) {
 		{"/.env", "TELEGRAM_BOT_TOKEN="},
 		{"/.env.bak", "GITHUB_TOKEN="},
 		{"/.env.backup", "JENKINS_ADMIN_TOKEN="},
+		{"/php/.env", "TELEGRAM_BOT_TOKEN="},
+		{"/api/.env.local", "JENKINS_ADMIN_TOKEN="},
+		{"/compose/.env", "OPENAI_API_KEY="},
+		{"/database.yml", "adapter: postgresql"},
+		{"/app.json", "admin-simulated-token"},
 		{"/.git/HEAD", "ref: refs/heads/main"},
 		{"/.git-credentials", "admin-simulated-token"},
 		{"/..%2F..%2F..%2Fetc%2Fpasswd", "root:x:0:0:root:/root:/bin/bash"},

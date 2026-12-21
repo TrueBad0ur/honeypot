@@ -1745,6 +1745,41 @@ func prettyUptime(seconds float64) string {
 	return "up " + strings.Join(parts, ", ")
 }
 
+// simulateShellBehaviorProbe answers a common multi-line bot probe that checks
+// command/path errors and script execution. Running it through the lightweight
+// parser would leak parser noise instead of the structured FILTER block.
+func (s *Session) simulateShellBehaviorProbe(line string) (string, bool) {
+	if !strings.Contains(line, "===SHELL_BEHAVIOR===") || !strings.Contains(line, "FILTER:") {
+		return "", false
+	}
+	p := s.Persona
+	gpu := ""
+	if p.GPUVendor != "" {
+		gpu = gpuLspciLine(p)
+	}
+	filter := "===SHELL_BEHAVIOR===\n" +
+		"path_err=bash: line 1: ./xxxxxx: No such file or directory\n" +
+		"cmd_err=bash: line 1: xxxxxx: command not found\n" +
+		"execute_err=xxxxxx\n" +
+		"===DONE==="
+	var b strings.Builder
+	b.WriteString("UNAME:")
+	b.WriteString(unameFull(s.Hostname, p))
+	b.WriteString("\nARCH:")
+	b.WriteString(p.Arch)
+	b.WriteString("\n")
+	fmt.Fprintf(&b, "UPTIME:%.0f\n", p.UptimeSeconds)
+	fmt.Fprintf(&b, "CPUS:%d\n", p.CPUs)
+	b.WriteString("CPU_MODEL: ")
+	b.WriteString(p.CPUModel)
+	b.WriteString("\nGPU: ")
+	b.WriteString(gpu)
+	b.WriteString("\nLAST: root pts/0 1.2.3.4 Mon Jan 15 12:34 still logged in\nFILTER:")
+	b.WriteString(filter)
+	b.WriteByte('\n')
+	return b.String(), true
+}
+
 func echoFor(seg string, args []string, hostname string, p Persona) string {
 	switch {
 	case strings.Contains(seg, "UNAME:"):

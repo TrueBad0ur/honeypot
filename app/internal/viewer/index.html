@@ -41,11 +41,14 @@
   .canary-panel { background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--warn); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
   .canary-panel h3 { margin:0; display:flex; align-items:center; gap:8px; color:var(--warn); }
   .canary-hits { display:grid; gap:4px; max-height:190px; overflow:auto; margin-top:6px; }
-  .canary-hit { display:grid; grid-template-columns:140px minmax(0,1fr) auto; gap:10px; align-items:start; padding:5px 0; border-top:1px solid var(--border); font-size:12px; }
+  .canary-hit { display:grid; grid-template-columns:140px minmax(0,1fr) auto auto; gap:10px; align-items:start; padding:5px 6px; border:0; border-top:1px solid var(--border); border-radius:0; background:transparent; color:inherit; font:inherit; text-align:left; width:100%; cursor:pointer; }
   .canary-hit:first-child { border-top:0; }
+  .canary-hit:hover, .canary-hit:focus-visible { background:var(--panel2); outline:none; }
   .canary-hit-main { min-width:0; overflow-wrap:anywhere; }
   .canary-hit-id { color:var(--fg); font-weight:600; }
   .canary-hit-target { color:var(--muted); }
+  .canary-hit-open { color:var(--accent); font-size:11px; white-space:nowrap; }
+  .match-highlight { background:var(--panel2); outline:1px solid var(--accent); }
   @media (max-width:720px) { .canary-hit { grid-template-columns:1fr; gap:2px; } }
   .chart { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; min-width:0; }
   .chart-body { max-height:260px; overflow:auto; }
@@ -339,7 +342,8 @@ let state = {
   liveTimer: null,
   dossierSeq: 0,
   statsAbort: null,
-  lastByCountry: null
+  lastByCountry: null,
+  pendingExpand: null
 };
 
 function updateExportLinks() {
@@ -961,6 +965,9 @@ function buildDetailRow(ev) {
 
 function appendEventRow(ev) {
   const tr = el('tr', null, 'event-row');
+  if (ev.conn_id) tr.dataset.connId = ev.conn_id;
+  if (ev.seq) tr.dataset.seq = String(ev.seq);
+  if (ev.path) tr.dataset.path = ev.path;
   tr.appendChild(timeCell(ev));
   tr.appendChild(serviceCell(ev));
   tr.appendChild(ipCell(ev));
@@ -989,6 +996,8 @@ function appendEventRow(ev) {
   };
   btn.addEventListener('click', toggle);
   tr.addEventListener('click', toggle);
+  tr._toggle = toggle;
+  tr._expanded = () => expanded;
   $('rows').appendChild(tr);
 }
 
@@ -1053,6 +1062,7 @@ async function loadFirstPage(isLive) {
     state.events = events;
     state.hasMore = events.length >= state.limit;
     renderTable();
+    expandPendingEvent();
     if (isLive) {
       window.scrollTo(0, 0);
       const wrap = document.querySelector('.table-wrap');
@@ -1288,7 +1298,10 @@ function renderCanaryHits(events) {
   }
   events.forEach(ev => {
     const extra = ev.extra || {};
-    const row = el('div', null, 'canary-hit');
+    const row = el('button', null, 'canary-hit');
+    row.type = 'button';
+    row.title = 'Open matching ' + (extra.target_service || 'target') + ' request in the log table';
+    row.addEventListener('click', () => openCanaryTarget(ev));
     const time = el('div', fmtLocal(ev.time), 'muted');
     if (ev.time) time.title = 'UTC ' + fmtUTC(ev.time);
     row.appendChild(time);
@@ -1305,8 +1318,64 @@ function renderCanaryHits(events) {
     row.appendChild(main);
     const ip = [ev.remote_ip || '—', ev.country || ''].filter(Boolean).join(' · ');
     row.appendChild(el('div', ip, 'muted'));
+    row.appendChild(el('span', 'Open →', 'canary-hit-open'));
     box.appendChild(row);
   });
+}
+
+function toLocalMinuteValue(ts) {
+  const d = new Date(Number(ts) * 1000);
+  if (isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function openCanaryTarget(ev) {
+  const extra = ev.extra || {};
+  const target = extra.target_service || '';
+  const svc = target || 'canary';
+  const sel = $('f-service');
+  const hasOption = Array.from(sel.options).some(o => o.value === svc);
+  sel.value = hasOption ? svc : 'all';
+  ['f-from', 'f-to', 'f-ip', 'f-country', 'f-ua', 'f-method', 'f-status', 'f-artifact', 'f-extra', 'f-q'].forEach(id => { $(id).value = ''; });
+  if (ev.remote_ip) $('f-ip').value = ev.remote_ip;
+  if (ev.time) {
+    $('f-from').value = toLocalMinuteValue(ev.time - 120);
+    $('f-to').value = toLocalMinuteValue(ev.time + 120);
+  }
+  $('f-aggregate').checked = false;
+  state.pendingExpand = {
+    connId: ev.conn_id || '',
+    seq: ev.seq || 0,
+    path: extra.target_path || ev.path || '',
+    time: ev.time || 0
+  };
+  setStatus('Opening matching ' + (target || 'canary') + ' request from ' + (ev.remote_ip || '—') + '…');
+  applyFilters();
+}
+
+function expandPendingEvent() {
+  const pending = state.pendingExpand;
+  if (!pending) return false;
+  const rows = Array.from($('rows').children);
+  let match = null;
+  if (pending.connId) {
+    match = rows.find(tr => tr.dataset && tr.dataset.connId === pending.connId && (!pending.seq || tr.dataset.seq === String(pending.seq))) || null;
+    if (!match) {
+      match = rows.find(tr => tr.dataset && tr.dataset.connId === pending.connId && (!pending.path || tr.dataset.path === pending.path)) || null;
+    }
+  }
+  state.pendingExpand = null;
+  if (!match) {
+    setStatus('Canary hit recorded, but the matching request was not found in this time window.');
+    return false;
+  }
+  if (match._toggle && !(match._expanded && match._expanded())) match._toggle();
+  match.classList.add('match-highlight');
+  match.scrollIntoView({ block: 'center' });
+  setTimeout(() => match.classList.remove('match-highlight'), 3000);
+  setStatus('Opened matching request: ' + (match.dataset.path || pending.path || '') + ' · conn ' + (pending.connId || '—'));
+  return true;
 }
 
 async function loadCanary() {

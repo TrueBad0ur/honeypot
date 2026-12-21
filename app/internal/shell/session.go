@@ -134,6 +134,9 @@ func seedRivalMinerArtifacts(s *Session) {
 
 // Emulate runs a command line against this session state.
 func (s *Session) Emulate(line string) string {
+	if out, ok := s.simulateShellBehaviorProbe(line); ok {
+		return out
+	}
 	return s.emulateDepth(line, 0)
 }
 
