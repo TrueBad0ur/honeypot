@@ -1,6 +1,6 @@
 # SSH Honeypot
 
-Multi-service honeypot: fake SSH shell plus emulated **Ollama**, **Docker Engine API**, **Jenkins**, **Kubernetes (API + kubelet)**, **etcd**, **ComfyUI**, **Jupyter**, **LiteLLM**, **Memcached** and **Telnet** services, with per-service JSONL logs, optional GeoIP/ASN enrichment and a built-in HTTPS log viewer.
+Multi-service honeypot: fake SSH shell plus emulated **Ollama**, **Docker Engine API**, **Jenkins**, **Kubernetes (API + kubelet)**, **etcd**, **ComfyUI**, **Jupyter**, **LiteLLM**, **Astra 6.3 model portal**, **web game captcha**, **Memcached** and **Telnet** services, with per-service JSONL logs, optional GeoIP/ASN enrichment and a built-in HTTPS log viewer.
 
 All services emulate plausible responses and record attacker requests. Nothing submitted by an attacker is executed, downloaded or written outside the honeypot's own state/log files.
 
@@ -20,6 +20,8 @@ All services emulate plausible responses and record attacker requests. Nothing s
 | ComfyUI | 8188 | 8188 | `/system_stats`, `/queue`, `/prompt`, `/history`, `/history/{prompt_id}`, `/jobs*`, `/object_info`, `/models`, `/view`, `/upload/image` |
 | Jupyter | 8888 | 8888 | `/login`, `/api`, `/api/kernels*`, `/api/sessions`, `/api/contents*`, `/tree`, `/metrics`, `/mcp`, `/sse`, `/messages`, `/app-ads.txt` |
 | LiteLLM | 4000 | 4000 | `/health*`, `/models`, `/v1/models`, `/model/info`, `/key/info`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings`, `/v1/responses`, `/mcp`, `/sse`, `/messages` |
+| Astra 6.3 model portal | 3000, 1234, 7860, 8000 | 7860 | Open-access model UI/API: `/`, `/login`, `/api/login` accepts any credentials/token; `/v1/models`, `/v1/chat/completions`, `/v1/messages`, `/api/chat`, `/api/generate`, `/api/tags`, `/api/status` always report latest `Astra 6.3` as overloaded |
+| Web game captcha | 80 | 8000 | `/` Pong captcha (win 5 points to unlock `/console`), `/game.js`, `/api/game/start`, `/api/game/record` (WebM gameplay + events upload), `/console` and `/console/api/secrets` behind win cookie |
 | Memcached | 11211 | 11211 | Text protocol: `stats`, `version`, `get/gets`, `set/add/replace/append/prepend/cas`, `delete`, `flush_all` |
 | Log viewer | 5 | 8443 | HTTPS self-signed, HTTP Basic Auth (`VIEWER_USER` / `VIEWER_PASSWORD`) |
 
@@ -32,7 +34,7 @@ Host paths when running with Docker (mounted into `/project`):
 - `app/keys/` — SSH host key `id_rsa` (Ed25519, generated on first start if missing), `viewer.crt`/`viewer.key` and `kubernetes.crt`/`kubernetes.key`.
 - `app/logs/` — append-only daily files, one per service: `app/logs/YYYY-MM-DD/<service>.jsonl` (`ssh`, `telnet`, `ollama`, `docker`, `jenkins`, `kubernetes`, `etcd`, `comfyui`, `jupyter`, `litellm`, `memcached`, `viewer`).
   - Files are **never rotated or deleted**, so no collected events are lost. Disk usage is tracked externally.
-- `app/logs/files/` — payload artifacts: HTTP payloads downloaded by bots under `<remote_ip>/...` with `_downloads.jsonl`, and SCP/SFTP uploaded samples under `uploads/<sha256>` (deduplicated by SHA-256, max 64 MiB per file, manifest `uploads/_uploads.jsonl`); upload events carry `extra.stored_file`.
+- `app/logs/files/` — payload artifacts: HTTP payloads downloaded by bots under `<remote_ip>/...` with `_downloads.jsonl`, SCP/SFTP uploaded samples under `uploads/<sha256>` (deduplicated by SHA-256, max 64 MiB per file, manifest `uploads/_uploads.jsonl`), and game captcha recordings under `<remote_ip>/game_<unix>_<session>.webm` + `.json` (events/snapshots fallback) with `_gameplay.jsonl` manifest; upload events carry `extra.stored_file`.
 - `app/geoip/` — optional DB-IP Lite CSV(.gz) files (`*country*.csv.gz`, `*asn*.csv.gz`, free CC BY 4.0 data from db-ip.com). When present, every event is enriched with `country`, `asn` and `as_org` at write time.
 
 Each JSONL line is one JSON event: `time`, `service`, `remote_ip` (IP only), `protocol`, `method`, `path`, `status`, `conn_id`, `seq`, `duration_ms`, `req_bytes`, `resp_bytes`, `fingerprint`, `country`/`asn`/`as_org`, `headers` (all request headers up to 16 KB), `body` (up to 64 KB), `response` (up to 8 KB), extracted `artifacts` and `extra` fields.
@@ -127,6 +129,8 @@ VIEWER_PASSWORD=change-me ./server fakeshell -p 2222 -k keys/id_rsa -C
 | `--comfyui-port` | ComfyUI port (default 8188) |
 | `--jupyter-port` | Jupyter port (default 8888) |
 | `--litellm-port` | LiteLLM port (default 4000) |
+| `--astra-port` | Astra 6.3 model portal port (default 7860) |
+| `--game-port` | Web game captcha port (default 8000) |
 | `--memcached-port` | Memcached port (default 11211) |
 | `--telnet-port` | Telnet port (default 23) |
 | `--viewer-port` | HTTPS viewer port (default 8443) |

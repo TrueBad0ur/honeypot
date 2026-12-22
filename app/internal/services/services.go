@@ -59,6 +59,8 @@ func New(cfg config.Config, log *servicelog.Log) (*Manager, error) {
 		{name: "comfyui", port: cfg.ComfyUIPort, handler: ComfyUIHandler(log)},
 		{name: "jupyter", port: cfg.JupyterPort, handler: JupyterHandler(log)},
 		{name: "litellm", port: cfg.LiteLLMPort, handler: LiteLLMHandler(log)},
+		{name: "astra", port: cfg.AstraPort, handler: AstraHandler(log)},
+		{name: "game", port: cfg.GamePort, handler: GameHandler(log)},
 	}
 	tcpSpecs := []tcpSpec{
 		{name: "telnet", port: cfg.TelnetPort, handler: TelnetHandler(log)},

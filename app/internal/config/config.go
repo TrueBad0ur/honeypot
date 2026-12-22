@@ -33,6 +33,8 @@ type Config struct {
 	ComfyUIPort   uint
 	JupyterPort   uint
 	LiteLLMPort   uint
+	AstraPort     uint
+	GamePort      uint
 	MemcachedPort uint
 	TelnetPort    uint
 	ViewerPort    uint
@@ -65,6 +67,8 @@ func Default() Config {
 		ComfyUIPort:   8188,
 		JupyterPort:   8888,
 		LiteLLMPort:   4000,
+		AstraPort:     7860,
+		GamePort:      8000,
 		MemcachedPort: 11211,
 		TelnetPort:    23,
 		ViewerPort:    8443,
