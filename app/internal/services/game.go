@@ -286,22 +286,23 @@ func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, sco
 	}
 	if !partial {
 		manifest := map[string]any{
-		"time":         time.Now().Unix(),
-		"remote_ip":    ip,
-		"session_id":   sessionID,
-		"result":       result,
-		"score_player": scorePlayer,
-		"score_ai":     scoreAI,
-		"duration_ms":  durationMS,
-		"video_file":   out["video_file"],
-		"video_bytes":  out["video_bytes"],
-		"video_sha256": out["video_sha256"],
-		"events_file":  out["events_file"],
-	}
-	if line, err := json.Marshal(manifest); err == nil {
-		if f, err := os.OpenFile(filepath.Join(baseDir, "_gameplay.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-			_, _ = f.Write(append(line, '\n'))
-			_ = f.Close()
+			"time":         time.Now().Unix(),
+			"remote_ip":    ip,
+			"session_id":   sessionID,
+			"result":       result,
+			"score_player": scorePlayer,
+			"score_ai":     scoreAI,
+			"duration_ms":  durationMS,
+			"video_file":   out["video_file"],
+			"video_bytes":  out["video_bytes"],
+			"video_sha256": out["video_sha256"],
+			"events_file":  out["events_file"],
+		}
+		if line, err := json.Marshal(manifest); err == nil {
+			if f, err := os.OpenFile(filepath.Join(baseDir, "_gameplay.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				_, _ = f.Write(append(line, '\n'))
+				_ = f.Close()
+			}
 		}
 	}
 	if !partial {
