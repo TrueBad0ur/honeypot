@@ -53,3 +53,6 @@ func astraStreamResponse(path string, now int64) (string, string) {
 }
 
 // ASTRA_APPEND
+func astraSSE(now int64) string {
+	return `data: ` + astraInferenceJSON(`/v1/chat/completions`, now) + string(byte(10)) + string(byte(10))
+}
