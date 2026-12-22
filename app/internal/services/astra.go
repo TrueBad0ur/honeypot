@@ -49,7 +49,7 @@ func astraStreamResponse(path string, now int64) (string, string) {
 	if path == "/api/generate" {
 		return fmt.Sprintf("{\"model\":\"astra:6.3\",\"response\":%q,\"done\":true,\"status\":\"overloaded\",\"overloaded\":true}\n", astraBanner), "application/x-ndjson"
 	}
-	return "", "text/event-stream"
+	return astraSSE(now), "text/event-stream"
 }
 
 // ASTRA_APPEND
