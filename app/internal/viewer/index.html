@@ -38,9 +38,16 @@
   .card-value { font-size:20px; font-weight:700; margin-top:2px; }
   .card-sub { font-size:11px; color:var(--muted); margin-top:3px; }
   .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; padding-bottom:12px; }
-  .canary-panel { background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--warn); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
-  .canary-panel h3 { margin:0; display:flex; align-items:center; gap:8px; color:var(--warn); }
-  .canary-hits { display:grid; gap:4px; max-height:190px; overflow:auto; margin-top:6px; }
+  .canary-panel, .game-panel { background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--warn); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
+  .canary-panel { border-left-color:var(--warn); }
+  .game-panel { border-left-color:var(--accent); }
+  .panel-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .panel-head h3 { margin:0; display:flex; align-items:center; gap:8px; }
+  .canary-panel h3 { color:var(--warn); }
+  .game-panel h3 { color:var(--accent); }
+  .view-all { padding:4px 10px; font-size:11px; white-space:nowrap; }
+  .canary-hits { display:grid; gap:4px; max-height:230px; overflow:auto; margin-top:6px; }
+  .canary-panel.expanded .canary-hits, .game-panel.expanded .game-sessions { max-height:none; overflow:visible; }
   .canary-hit { display:grid; grid-template-columns:140px minmax(0,1fr) auto auto; gap:10px; align-items:start; padding:5px 6px; border:0; border-top:1px solid var(--border); border-radius:0; background:transparent; color:inherit; font:inherit; text-align:left; width:100%; cursor:pointer; }
   .canary-hit:first-child { border-top:0; }
   .canary-hit:hover, .canary-hit:focus-visible { background:var(--panel2); outline:none; }
@@ -48,9 +55,7 @@
   .canary-hit-id { color:var(--fg); font-weight:600; }
   .canary-hit-target { color:var(--muted); }
   .canary-hit-open { color:var(--accent); font-size:11px; white-space:nowrap; }
-  .game-panel { background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
-  .game-panel h3 { margin:0; display:flex; align-items:center; gap:8px; color:var(--accent); }
-  .game-sessions { display:grid; gap:2px; max-height:220px; overflow:auto; margin-top:6px; }
+  .game-sessions { display:grid; gap:2px; max-height:145px; overflow:auto; margin-top:6px; }
   .game-row { display:grid; grid-template-columns:170px 90px 160px minmax(0,1fr); gap:10px; padding:5px 6px; border-top:1px solid var(--border); font-size:12px; align-items:start; }
   .game-row:first-child { border-top:0; }
   .game-time { color:var(--fg); font-weight:600; font-variant-numeric:tabular-nums; }
@@ -219,11 +224,17 @@
     <div class="card"><div class="card-label">Disk free</div><div class="card-value" id="stat-disk-free">—</div><div class="card-sub" id="stat-disk-detail"></div></div>
   </div>
   <div class="game-panel hidden" id="game-panel">
-    <h3>Game captcha sessions <span class="badge" id="game-count">0</span></h3>
+    <div class="panel-head">
+      <h3>Game captcha sessions <span class="badge" id="game-count">0</span></h3>
+      <button class="secondary view-all" id="game-view-all" type="button">View all</button>
+    </div>
     <div class="game-sessions" id="game-sessions"><div class="muted">Loading…</div></div>
   </div>
   <div class="canary-panel" id="canary-panel">
-    <h3>Canary token reuse <span class="badge" id="canary-count">0</span></h3>
+    <div class="panel-head">
+      <h3>Canary token reuse <span class="badge" id="canary-count">0</span></h3>
+      <button class="secondary view-all" id="canary-view-all" type="button">View all</button>
+    </div>
     <div class="canary-hits" id="canary-hits"><div class="muted">Loading…</div></div>
   </div>
   <div class="charts">
@@ -1412,7 +1423,7 @@ function renderGameSessions(data) {
   panel.classList.remove('hidden');
   if (count) count.textContent = String(sessions.length);
   box.textContent = '';
-  sessions.slice(0, 30).forEach((s) => {
+  sessions.forEach((s) => {
     const row = el('div', null, 'game-row');
     row.appendChild(el('span', (s.remote_ip || '—') + (s.country ? ' · ' + s.country : ''), 'game-ip'));
     row.appendChild(el('span', formatGameDuration(s.duration_ms), 'game-time'));
@@ -1452,7 +1463,7 @@ async function loadGame() {
 }
 async function loadCanary() {
   try {
-    const res = await fetch('/api/logs?service=canary&limit=12', { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch('/api/logs?service=canary&limit=100', { credentials: 'same-origin', cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     renderCanaryHits(Array.isArray(data.events) ? data.events : []);
@@ -1745,6 +1756,17 @@ $('f-live').addEventListener('change', () => {
     stopLiveTimer();
   }
 });
+
+function bindViewAll(panelId, buttonId) {
+  const panel = $(panelId), btn = $(buttonId);
+  if (!panel || !btn) return;
+  btn.addEventListener('click', () => {
+    const expanded = panel.classList.toggle('expanded');
+    btn.textContent = expanded ? 'Collapse' : 'View all';
+  });
+}
+bindViewAll('game-panel', 'game-view-all');
+bindViewAll('canary-panel', 'canary-view-all');
 
 updateExportLinks();
 loadMeta();
