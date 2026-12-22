@@ -44,6 +44,31 @@ func TestGameCaptchaRecordingAndGate(t *testing.T) {
 		t.Fatalf("console gate: %d location=%q", rec.Code, rec.Header().Get("Location"))
 	}
 
+	var pbuf bytes.Buffer
+	pmw := multipart.NewWriter(&pbuf)
+	_ = pmw.WriteField("session_id", sessionID)
+	_ = pmw.WriteField("result", "in_progress")
+	_ = pmw.WriteField("score_player", "1")
+	_ = pmw.WriteField("score_ai", "0")
+	_ = pmw.WriteField("duration_ms", "3000")
+	_ = pmw.WriteField("events", `[{"t":0,"type":"start"}]`)
+	pfw, _ := pmw.CreateFormFile("video", "gameplay-partial.webm")
+	_, _ = pfw.Write([]byte("partial-webm-video"))
+	_ = pmw.Close()
+	preq := httptest.NewRequest("POST", "/api/game/partial", &pbuf)
+	preq.RemoteAddr = "203.0.113.9:5555"
+	preq.Header.Set("Content-Type", pmw.FormDataContentType())
+	prec := httptest.NewRecorder()
+	h.ServeHTTP(prec, preq)
+	if prec.Code != 200 {
+		t.Fatalf("partial upload: %d %s", prec.Code, prec.Body.String())
+	}
+	ipDir := filepath.Join(dir, "files", "203.0.113.9")
+	partialVideo := filepath.Join(ipDir, "game_"+sessionID+"_partial.webm")
+	if _, err := os.Stat(partialVideo); err != nil {
+		t.Fatalf("partial video missing: %v", err)
+	}
+
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	_ = mw.WriteField("session_id", sessionID)
@@ -81,7 +106,6 @@ func TestGameCaptchaRecordingAndGate(t *testing.T) {
 		t.Fatal("game_pass cookie missing after win")
 	}
 
-	ipDir := filepath.Join(dir, "files", "203.0.113.9")
 	entries, err := os.ReadDir(ipDir)
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +135,9 @@ func TestGameCaptchaRecordingAndGate(t *testing.T) {
 	gotManifest, err := os.ReadFile(filepath.Join(ipDir, manifestFile))
 	if err != nil || !strings.Contains(string(gotManifest), videoFile) {
 		t.Fatalf("saved manifest mismatch: %v %s", err, gotManifest)
+	}
+	if _, err := os.Stat(partialVideo); !os.IsNotExist(err) {
+		t.Fatalf("partial video should be removed after final recording: %v", err)
 	}
 
 	req := httptest.NewRequest("GET", "/console", nil)

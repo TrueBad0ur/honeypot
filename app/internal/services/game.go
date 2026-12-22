@@ -73,7 +73,7 @@ func (gs *gameService) validPass(r *http.Request) bool {
 }
 
 func (gs *gameService) route(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodPost && r.URL.Path == "/api/game/record" {
+	if r.Method == http.MethodPost && (r.URL.Path == "/api/game/record" || r.URL.Path == "/api/game/partial") {
 		gs.record(w, r)
 		return
 	}
@@ -165,6 +165,7 @@ func (gs *gameService) record(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID := sanitizeGameID(r.FormValue("session_id"))
 	result := strings.ToLower(strings.TrimSpace(r.FormValue("result")))
+	partial := r.URL.Path == "/api/game/partial" || result == "in_progress"
 	scorePlayer, _ := strconv.Atoi(r.FormValue("score_player"))
 	scoreAI, _ := strconv.Atoi(r.FormValue("score_ai"))
 	durationMS, _ := strconv.ParseInt(r.FormValue("duration_ms"), 10, 64)
@@ -184,7 +185,7 @@ func (gs *gameService) record(w http.ResponseWriter, r *http.Request) {
 		defer file.Close()
 		video = file
 	}
-	if saved, err := gs.saveRecord(ip, sessionID, result, scorePlayer, scoreAI, durationMS, eventsRaw, r.UserAgent(), video); err == nil {
+	if saved, err := gs.saveRecord(ip, sessionID, result, scorePlayer, scoreAI, durationMS, eventsRaw, r.UserAgent(), video, partial); err == nil {
 		for k, v := range saved {
 			extra[k] = v
 		}
@@ -209,7 +210,7 @@ func (gs *gameService) record(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, resp)
 }
 
-func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, scoreAI int, durationMS int64, eventsRaw, userAgent string, video io.Reader) (map[string]string, error) {
+func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, scoreAI int, durationMS int64, eventsRaw, userAgent string, video io.Reader, partial bool) (map[string]string, error) {
 	if gs.l == nil || gs.l.log == nil {
 		return nil, fmt.Errorf("log unavailable")
 	}
@@ -217,7 +218,11 @@ func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, sco
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		return nil, err
 	}
-	base := fmt.Sprintf("game_%d_%s", time.Now().Unix(), sanitizeGameID(sessionID))
+	safeSession := sanitizeGameID(sessionID)
+	base := fmt.Sprintf("game_%d_%s", time.Now().Unix(), safeSession)
+	if partial {
+		base = "game_" + safeSession + "_partial"
+	}
 	out := map[string]string{"has_video": "false"}
 	if video != nil {
 		tmp, err := os.CreateTemp(baseDir, ".game-*")
@@ -279,7 +284,8 @@ func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, sco
 		out["events_file"] = eventsName
 		out["events_path"] = filepath.ToSlash(filepath.Join("files", sanitizeGameIP(ip), eventsName))
 	}
-	manifest := map[string]any{
+	if !partial {
+		manifest := map[string]any{
 		"time":         time.Now().Unix(),
 		"remote_ip":    ip,
 		"session_id":   sessionID,
@@ -297,6 +303,10 @@ func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, sco
 			_, _ = f.Write(append(line, '\n'))
 			_ = f.Close()
 		}
+	}
+	if !partial {
+		_ = os.Remove(filepath.Join(baseDir, "game_"+safeSession+"_partial.webm"))
+		_ = os.Remove(filepath.Join(baseDir, "game_"+safeSession+"_partial.json"))
 	}
 	return out, nil
 }

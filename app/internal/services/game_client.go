@@ -8,7 +8,7 @@ var W=canvas.width,H=canvas.height,PW=14,PH=96,BR=6,WIN=5;
 var pScoreEl=document.getElementById('pScore'),aScoreEl=document.getElementById('aScore');
 var statusEl=document.getElementById('status'),timerEl=document.getElementById('timer');
 var startBtn=document.getElementById('start'),restartBtn=document.getElementById('restart');
-var st={running:false,ended:false,playerY:H/2-PH/2,aiY:H/2-PH/2,ballX:W/2,ballY:H/2,vx:0,vy:0,pScore:0,aScore:0,keys:{},pointerY:null,startTime:0,lastTs:0,events:[],frames:[],recorder:null,chunks:[],snapshotTimer:null,uploaded:false,result:'',sessionId:window.GAME_SESSION_ID||''};
+var st={running:false,ended:false,playerY:H/2-PH/2,aiY:H/2-PH/2,ballX:W/2,ballY:H/2,vx:0,vy:0,pScore:0,aScore:0,keys:{},pointerY:null,startTime:0,lastTs:0,events:[],frames:[],recorder:null,chunks:[],snapshotTimer:null,partialTimer:null,partialBusy:false,uploaded:false,result:'',sessionId:window.GAME_SESSION_ID||''};
 function nowMs(){return performance.now();}
 function setStatus(text,cls){statusEl.textContent=text;statusEl.className='status'+(cls?' '+cls:'');}
 function logEvent(type,extra){var e={t:st.startTime?Math.round(nowMs()-st.startTime):0,type:type};if(extra){for(var k in extra){e[k]=extra[k];}}st.events.push(e);if(st.events.length>5000){st.events.shift();}}
@@ -38,18 +38,40 @@ function startGame(){
   pScoreEl.textContent='0';aScoreEl.textContent='0';startBtn.disabled=true;restartBtn.disabled=true;
   setStatus('Recording gameplay... Win 5 points to unlock the console.');
   logEvent('start');startRecording();requestAnimationFrame(loop);
+  st.partialTimer=setInterval(uploadPartial,2000);
 }
 function finishGame(result){
   if(st.ended){return;}
   st.ended=true;st.running=false;st.result=result;
   logEvent('end',{result:result,player:st.pScore,ai:st.aScore});
   if(st.snapshotTimer){clearInterval(st.snapshotTimer);st.snapshotTimer=null;}
+  if(st.partialTimer){clearInterval(st.partialTimer);st.partialTimer=null;}
   setStatus(result==='win'?'You won! Uploading gameplay and unlocking console...':'Access denied - win 5 points first. Uploading gameplay...',result==='win'?'ok':'err');
   restartBtn.disabled=false;
   if(st.recorder&&st.recorder.state!=='inactive'){
     st.recorder.onstop=function(){var blob=new Blob(st.chunks,{type:st.recorder.mimeType||'video/webm'});uploadRecording(blob);};
     try{st.recorder.stop();}catch(e){uploadRecording(null);}
   }else{uploadRecording(null);}
+}
+async function uploadPartial(){
+  if(!st.running||st.uploaded||st.partialBusy){return;}
+  if(!st.recorder&&!st.frames.length){return;}
+  st.partialBusy=true;
+  try{
+    var fd=new FormData();
+    fd.append('session_id',st.sessionId);
+    fd.append('result','in_progress');
+    fd.append('score_player',String(st.pScore));
+    fd.append('score_ai',String(st.aScore));
+    fd.append('duration_ms',String(Math.round(nowMs()-st.startTime)));
+    fd.append('events',JSON.stringify({events:st.events,frames:st.frames,partial:true}));
+    if(st.recorder&&st.chunks.length){
+      var blob=new Blob(st.chunks,{type:st.recorder.mimeType||'video/webm'});
+      if(blob.size>0){fd.append('video',blob,'gameplay-partial.webm');}
+    }
+    await fetch('/api/game/partial',{method:'POST',body:fd});
+  }catch(e){}
+  st.partialBusy=false;
 }
 async function uploadRecording(blob){
   if(st.uploaded){return;}
@@ -123,6 +145,8 @@ canvas.addEventListener('mousemove',function(e){var r=canvas.getBoundingClientRe
 canvas.addEventListener('touchmove',function(e){var r=canvas.getBoundingClientRect();var t=e.touches[0];if(t){st.pointerY=(t.clientY-r.top)*(H/r.height);e.preventDefault();}},{passive:false});
 startBtn.addEventListener('click',startGame);
 restartBtn.addEventListener('click',function(){window.location.reload();});
+document.addEventListener('visibilitychange',function(){if(document.hidden&&st.running){uploadPartial();}});
+window.addEventListener('pagehide',function(){if(st.running){uploadPartial();}});
 if(new URLSearchParams(window.location.search).get('gate')==='required'){setStatus('Access denied. Win the game captcha to continue.');}
 draw();
 })();`
