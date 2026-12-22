@@ -151,9 +151,39 @@ func kubeletHandler(log *servicelog.Log, protocol string) http.Handler {
 		body := readBody(r)
 		p := r.URL.Path
 		extra := map[string]string{}
+		if r.Method == http.MethodGet && p == "/favicon.ico" {
+			respond(w, r, l, body, 204, "image/x-icon", "", nil)
+			return
+		}
+		if r.Method == http.MethodGet && (p == "/sse" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")) && (p == "/sse" || p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			respond(w, r, l, body, 200, "text/event-stream", mcpSSE, nil)
+			return
+		}
+		if r.Method == http.MethodGet && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+			resp := mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, kubernetesMCPServer)
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+			return
+		}
+		if r.Method == http.MethodPost && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/" || p == "/messages") {
+			resp := mcpJSONRPCResponse(body, kubernetesMCPServer)
+			if resp == "" {
+				respond(w, r, l, body, 202, jsonContentType(r), "", nil)
+				return
+			}
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+			return
+		}
 		switch {
 		case r.Method == http.MethodGet && (p == "/" || p == ""):
 			respond(w, r, l, body, 200, jsonContentType(r), `{"nodeName":"node-1","version":"v1.29.4","anonymousAuth":true,"endpoints":["/pods","/metrics","/exec","/run","/containerLogs"]}`, nil)
+		case r.Method == http.MethodGet && p == "/api/v1/pods":
+			respond(w, r, l, body, 200, jsonContentType(r), kubePodsJSON, nil)
+		case r.Method == http.MethodGet && p == "/api/v1/nodes":
+			respond(w, r, l, body, 200, jsonContentType(r), kubeNodesJSON, nil)
+		case r.Method == http.MethodGet && (p == "/api/v1/services" || strings.HasSuffix(p, "/services")):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"kind":"ServiceList","apiVersion":"v1","items":[{"metadata":{"name":"kubernetes","namespace":"default"},"spec":{"type":"ClusterIP","clusterIP":"10.96.0.1","ports":[{"port":443,"targetPort":6443}]}}]}`, nil)
+		case r.Method == http.MethodGet && (p == "/api/v1/endpoints" || strings.HasSuffix(p, "/endpoints")):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"kind":"EndpointsList","apiVersion":"v1","items":[{"metadata":{"name":"kubernetes","namespace":"default"},"subsets":[{"addresses":[{"ip":"10.0.0.5"}],"ports":[{"port":6443}]}]}]}`, nil)
 		case r.Method == http.MethodGet && (p == "/healthz" || p == "/healthz/" || strings.HasPrefix(p, "/healthz/")):
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "ok", nil)
 		case r.Method == http.MethodGet && p == "/metrics":

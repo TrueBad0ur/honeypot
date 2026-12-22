@@ -321,6 +321,29 @@ func TestTelnetReadLineSubnegotiation(t *testing.T) {
 	}
 }
 
+func TestKubeletMCPAndCompatibilityRoutes(t *testing.T) {
+	log, _ := testLog(t)
+	kubelet := KubeletHandler(log)
+	for _, tc := range []struct {
+		method, path string
+		code         int
+		want         string
+	}{
+		{"GET", "/favicon.ico", 204, ""},
+		{"GET", "/mcp", 200, "kubernetes-apiserver"},
+		{"GET", "/sse", 200, "event: endpoint"},
+		{"GET", "/api/v1/nodes", 200, "NodeList"},
+		{"GET", "/api/v1/pods", 200, "PodList"},
+		{"GET", "/api/v1/services", 200, "ServiceList"},
+		{"GET", "/api/v1/endpoints", 200, "EndpointsList"},
+	} {
+		rec := request(t, kubelet, tc.method, tc.path, "")
+		if rec.Code != tc.code || (tc.want != "" && !strings.Contains(rec.Body.String(), tc.want)) {
+			t.Fatalf("kubelet %s %s = %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestControlCharJSONResponsesValid(t *testing.T) {
 	log, _ := testLog(t)
 	rec := request(t, LiteLLMHandler(log), "POST", "/v1/chat/completions", "{\"model\":\"bad\\u0001model\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}")

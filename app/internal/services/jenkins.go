@@ -22,24 +22,105 @@ const jenkinsEnvFile = "JENKINS_URL=http://127.0.0.1:8080/\nJENKINS_HOME=/var/je
 
 const jenkinsPasswdFile = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\njenkins:x:1000:1000:Jenkins:/var/jenkins_home:/bin/bash\n"
 
-const jenkinsDatabaseFile = "production:\n  adapter: postgresql\n  host: db.prod.internal\n  database: prod\n  username: admin\n  password: simulated-secret\n"
-
 const jenkinsAppJSON = `{"env":"production","database_url":"postgres://admin:simulated-secret@db:5432/prod","jwt_secret":"simulated-jwt-secret","api_key":"sk-simulated-app-key","admin_token":"admin-simulated-token"}`
 
-func jenkinsConfigForPath(decodedPath string) (string, bool) {
+const jenkinsSecretsYAML = "production:\n  adapter: postgresql\n  host: db.prod.internal\n  database: prod\n  username: admin\n  password: simulated-secret\n  admin_token: admin-simulated-token\n  litellm_master_key: sk-simulated-master-key-7f3a9c2e\njwt_secret: simulated-jwt-secret\n"
+
+const jenkinsPHPConfig = "<?php\n// production configuration\ndefine('DB_HOST', 'db.prod.internal');\ndefine('DB_NAME', 'prod');\ndefine('DB_USER', 'admin');\ndefine('DB_PASSWORD', 'simulated-secret');\ndefine('JENKINS_ADMIN_TOKEN', 'admin-simulated-token');\ndefine('GITHUB_TOKEN', 'ghp_simulated1234567890abcdef');\n?>\n"
+
+const jenkinsSQLDump = "-- MySQL dump 10.13  Distrib 8.0.36\n-- Host: db.prod.internal  Database: prod\nCREATE TABLE users (id int, username varchar(64), password varchar(255), api_token varchar(255));\nINSERT INTO users VALUES (1,'admin','$2y$10$simulatedhash','admin-simulated-token');\nINSERT INTO settings VALUES ('telegram_bot_token','123456789:AAH_simulated_bot_token_7f3a9c2e');\n"
+
+const jenkinsPHPInfoPage = `<html><head><title>phpinfo()</title></head><body><h1>PHP Version 8.2.18</h1><table><tr><td>JENKINS_ADMIN_TOKEN</td><td>admin-simulated-token</td></tr><tr><td>AWS_ACCESS_KEY_ID</td><td>AKIASIMULATEDKEY</td></tr><tr><td>AWS_SECRET_ACCESS_KEY</td><td>simulated-secret-key</td></tr><tr><td>DOCUMENT_ROOT</td><td>/var/jenkins_home</td></tr></table></body></html>`
+
+const jenkinsAWSCredentials = "[default]\naws_access_key_id = AKIASIMULATEDKEY\naws_secret_access_key = simulated-secret-key\nregion = us-east-1\n\n[backup]\naws_access_key_id = AKIASIMULATEDKEY\naws_secret_access_key = simulated-secret-key\nregion = eu-central-1\n"
+
+const jenkinsAWSConfig = "[default]\nregion = us-east-1\noutput = json\n\n[profile backup]\nregion = eu-central-1\noutput = json\n"
+
+const jenkinsActuatorEnv = `{"activeProfiles":["prod"],"propertySources":[{"name":"systemEnvironment","properties":{"JENKINS_ADMIN_TOKEN":{"value":"admin-simulated-token"},"AWS_ACCESS_KEY_ID":{"value":"AKIASIMULATEDKEY"},"AWS_SECRET_ACCESS_KEY":{"value":"simulated-secret-key"},"DB_PASSWORD":{"value":"simulated-secret"},"LITELLM_MASTER_KEY":{"value":"sk-simulated-master-key-7f3a9c2e"},"GITHUB_TOKEN":{"value":"ghp_simulated1234567890abcdef"}}}]}`
+
+const jenkinsActuatorLog = "2026-12-22 09:58:12 INFO  Jenkins is fully up and running\n2026-12-22 10:00:01 INFO  Loaded credentials: admin-simulated-token\n2026-12-22 10:00:02 INFO  Connected database db.prod.internal/prod as admin\n"
+
+func jenkinsGitFile(decodedPath, host string) (string, bool) {
+	low := strings.ToLower(decodedPath)
+	idx := strings.Index(low, "/.git/")
+	if idx < 0 {
+		return "", false
+	}
+	rel := low[idx+len("/.git/"):]
 	base := decodedPath
 	if i := strings.LastIndexByte(base, '/'); i >= 0 {
 		base = base[i+1:]
 	}
 	base = strings.ToLower(base)
-	if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".env") {
+	sha := "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0"
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	switch {
+	case base == "config":
+		return "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = http://admin:admin-simulated-token@" + host + ":8080/devops/prod-deploy.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n", true
+	case base == "head" && rel == "head":
+		return "ref: refs/heads/main\n", true
+	case base == "packed-refs":
+		return "# pack-refs with: peeled fully-peeled sorted\n" + sha + " refs/heads/main\n" + sha + " refs/remotes/origin/main\n", true
+	case base == "index":
+		return "DIRC\x00\x00\x00\x02simulated-git-index\n", true
+	case strings.HasPrefix(rel, "refs/heads/"):
+		return sha + "\n", true
+	case strings.HasPrefix(rel, "logs/"):
+		return "0000000000000000000000000000000000000000 " + sha + " root <root@prod> 1760767000 +0000\tclone: from http://" + host + ":8080/devops/prod-deploy.git\n", true
+	case rel == "info/refs" || rel == "info/packs":
+		return sha + "\trefs/heads/main\nP pack-7d9f8b6c5d6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c.pack\n", true
+	case strings.HasPrefix(rel, "objects/"):
+		return "PACK\n", true
+	case rel == "" || strings.HasSuffix(decodedPath, "/.git"):
+		return "refs/heads/main\nHEAD\nconfig\n", true
+	}
+	return "", false
+}
+
+func jenkinsConfigForPath(decodedPath, host string) (string, bool) {
+	low := strings.ToLower(decodedPath)
+	if content, ok := jenkinsGitFile(decodedPath, host); ok {
+		return content, true
+	}
+	base := decodedPath
+	if i := strings.LastIndexByte(base, '/'); i >= 0 {
+		base = base[i+1:]
+	}
+	base = strings.ToLower(base)
+	if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasPrefix(base, ".env_") || strings.HasSuffix(base, ".env") {
 		return jenkinsEnvFile, true
 	}
+	if strings.Contains(low, "/.aws/") && (base == "credentials" || base == "config") {
+		if base == "config" {
+			return jenkinsAWSConfig, true
+		}
+		return jenkinsAWSCredentials, true
+	}
 	switch base {
-	case "database.yml", "database.yaml":
-		return jenkinsDatabaseFile, true
+	case "database.yml", "database.yaml", "secrets.yml", "secrets.yaml", "parameters.yml", "parameters.yaml":
+		return jenkinsSecretsYAML, true
+	case "config.php", "wp-config.php", "wp-config.php.bak", "database.php", "database.yml.php":
+		return jenkinsPHPConfig, true
+	case "backup.sql", "dump.sql", "database.sql":
+		return jenkinsSQLDump, true
+	case "phpinfo.php", "info.php":
+		return jenkinsPHPInfoPage, true
 	case "app.json":
 		return jenkinsAppJSON, true
+	case ".git-credentials", "git-credentials":
+		return canary.GitCredentials(host), true
+	}
+	switch low {
+	case "/actuator/env":
+		return jenkinsActuatorEnv, true
+	case "/actuator/logfile":
+		return jenkinsActuatorLog, true
+	case "/api/auth/status":
+		return `{"authenticated":false,"user":null,"anonymous":true,"version":"2.492.1"}`, true
+	case "/api/login/v1/models", "/v1/models":
+		return `{"object":"list","data":[{"id":"gpt-4o","object":"model","owned_by":"prod"},{"id":"claude-3-5-sonnet","object":"model","owned_by":"prod"},{"id":"llama3:8b","object":"model","owned_by":"prod"}]}`, true
 	}
 	return "", false
 }
@@ -98,7 +179,7 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 				respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", jenkinsPasswdFile, headers, extra)
 				return
 			}
-			if content, ok := jenkinsConfigForPath(decodedPath); ok {
+			if content, ok := jenkinsConfigForPath(decodedPath, canary.RequestHost(r)); ok {
 				extra["config_file"] = "true"
 				respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", content, headers, extra)
 				return
@@ -121,6 +202,8 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodOptions && (routePath == "/" || routePath == ""):
 			headers["Allow"] = "GET, HEAD, POST, OPTIONS"
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "", headers)
+		case r.Method == http.MethodConnect:
+			respond(w, r, l, body, 405, "text/plain; charset=utf-8", "Method Not Allowed\n", headers)
 		case r.Method == http.MethodGet && routePath == "/login":
 			respond(w, r, l, body, 200, "text/html; charset=utf-8", jenkinsLoginPage, headers)
 		case r.Method == http.MethodPost && routePath == "/j_spring_security_check":
