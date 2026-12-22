@@ -56,6 +56,8 @@
   .game-time { color:var(--fg); font-weight:600; font-variant-numeric:tabular-nums; }
   .game-status { color:var(--muted); }
   .game-file { color:var(--muted); overflow-wrap:anywhere; }
+  .game-file a { color:var(--accent); text-decoration:none; }
+  .game-file a:hover { text-decoration:underline; }
   @media (max-width:720px) { .game-row { grid-template-columns:1fr; gap:2px; } }
   .match-highlight { background:var(--panel2); outline:1px solid var(--accent); }
   @media (max-width:720px) { .canary-hit { grid-template-columns:1fr; gap:2px; } }
@@ -1415,7 +1417,23 @@ function renderGameSessions(data) {
     row.appendChild(el('span', (s.remote_ip || '—') + (s.country ? ' · ' + s.country : ''), 'game-ip'));
     row.appendChild(el('span', formatGameDuration(s.duration_ms), 'game-time'));
     row.appendChild(el('span', (s.status || s.result || '—') + ' · ' + String(s.score_player || 0) + ':' + String(s.score_ai || 0), 'game-status'));
-    row.appendChild(el('span', s.video_file || s.events_file || 'no file', 'game-file'));
+    const fileCell = el('span', null, 'game-file');
+    if (s.video_file) {
+      const a = el('a', s.video_file);
+      a.href = '/api/game/file?ip=' + encodeURIComponent(s.remote_ip || '') + '&file=' + encodeURIComponent(s.video_file);
+      a.target = '_blank';
+      a.rel = 'noopener';
+      fileCell.appendChild(a);
+    } else if (s.events_file) {
+      const a = el('a', s.events_file);
+      a.href = '/api/game/file?ip=' + encodeURIComponent(s.remote_ip || '') + '&file=' + encodeURIComponent(s.events_file);
+      a.target = '_blank';
+      a.rel = 'noopener';
+      fileCell.appendChild(a);
+    } else {
+      fileCell.textContent = 'no file';
+    }
+    row.appendChild(fileCell);
     box.appendChild(row);
   });
 }

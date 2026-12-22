@@ -2,6 +2,8 @@ package viewer
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,5 +41,21 @@ func TestGameStatsEndpoint(t *testing.T) {
 	s := resp.Sessions[0]
 	if s.RemoteIP != "198.51.100.5" || s.DurationMs != 12000 || s.ScorePlayer != 5 || s.ScoreAI != 2 || s.Result != "win" || s.Status != "win" || s.VideoFile != "game_1010_sess1.webm" || !s.HasVideo {
 		t.Fatalf("session = %+v", s)
+	}
+
+	videoDir := filepath.Join(log.Dir(), "files", "198.51.100.5")
+	if err := os.MkdirAll(videoDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(videoDir, "game_test.webm"), []byte("video-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = authedGet(h, "/api/game/file?ip=198.51.100.5&file=game_test.webm", "")
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "video/webm" || rec.Body.String() != "video-bytes" {
+		t.Fatalf("game file: %d ct=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	rec = authedGet(h, "/api/game/file?ip=198.51.100.5&file=../secret.webm", "")
+	if rec.Code == 200 {
+		t.Fatalf("traversal should be rejected: %d", rec.Code)
 	}
 }
