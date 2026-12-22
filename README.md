@@ -4,6 +4,10 @@ Multi-service honeypot: fake SSH shell plus emulated **Ollama**, **Docker Engine
 
 All services emulate plausible responses and record attacker requests. Nothing submitted by an attacker is executed, downloaded or written outside the honeypot's own state/log files.
 
+![Log viewer dashboard](docs/viewer.png)
+
+_Log viewer dashboard: world map heatmap, per-service stats, game captcha sessions, canary token reuse and grouped SSH/Telnet sessions._
+
 ## Services and ports
 
 | Service | Host port (compose) | Container port | Emulated surface |
@@ -20,8 +24,8 @@ All services emulate plausible responses and record attacker requests. Nothing s
 | ComfyUI | 8188 | 8188 | `/system_stats`, `/queue`, `/prompt`, `/history`, `/history/{prompt_id}`, `/jobs*`, `/object_info`, `/models`, `/view`, `/upload/image` |
 | Jupyter | 8888 | 8888 | `/login`, `/api`, `/api/kernels*`, `/api/sessions`, `/api/contents*`, `/tree`, `/metrics`, `/mcp`, `/sse`, `/messages`, `/app-ads.txt` |
 | LiteLLM | 4000 | 4000 | `/health*`, `/models`, `/v1/models`, `/model/info`, `/key/info`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings`, `/v1/responses`, `/mcp`, `/sse`, `/messages` |
-| Astra 6.3 model portal | 3000, 1234, 7860, 8000 | 7860 | Open-access model UI/API: `/`, `/login`, `/api/login` accepts any credentials/token; `/v1/models`, `/v1/chat/completions`, `/v1/messages`, `/api/chat`, `/api/generate`, `/api/tags`, `/api/status` always report latest `Astra 6.3` as overloaded |
-| Web game captcha | 80 | 8000 | `/` Pong captcha (win 5 points to unlock `/console`), `/game.js`, `/api/game/start`, `/api/game/record` (WebM gameplay + events upload), `/console` and `/console/api/secrets` behind win cookie |
+| Astra 6.3 model portal | 3000, 1234, 7860, 8000 | 7860 | Open-access model UI/API: `/`, `/login`, `/api/login` accepts any credentials/token; OpenAI/OpenCode-compatible `/v1/models`, `/v1/chat/completions` (including `stream: true` SSE), `/v1/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`; Ollama-compatible `/api/chat`, `/api/generate`, `/api/tags`; `/api/status` always reports latest `Astra 6.3` as overloaded; prompts and API keys are logged |
+| Web game captcha | 80 | 8000 | `/` Pong captcha (win 5 points to unlock `/console`), `/game.js`, `/api/game/start`, `/api/game/partial` (periodic WebM/MP4 partial recording), `/api/game/record` (final WebM/MP4 gameplay + events upload), `/console` and `/console/api/secrets` behind win cookie |
 | Memcached | 11211 | 11211 | Text protocol: `stats`, `version`, `get/gets`, `set/add/replace/append/prepend/cas`, `delete`, `flush_all` |
 | Log viewer | 5 | 8443 | HTTPS self-signed, HTTP Basic Auth (`VIEWER_USER` / `VIEWER_PASSWORD`) |
 
@@ -32,9 +36,9 @@ Ports can be changed or disabled (`0`) with the corresponding `--<service>-port`
 Host paths when running with Docker (mounted into `/project`):
 
 - `app/keys/` — SSH host key `id_rsa` (Ed25519, generated on first start if missing), `viewer.crt`/`viewer.key` and `kubernetes.crt`/`kubernetes.key`.
-- `app/logs/` — append-only daily files, one per service: `app/logs/YYYY-MM-DD/<service>.jsonl` (`ssh`, `telnet`, `ollama`, `docker`, `jenkins`, `kubernetes`, `etcd`, `comfyui`, `jupyter`, `litellm`, `memcached`, `viewer`).
+- `app/logs/` — append-only daily files, one per service: `app/logs/YYYY-MM-DD/<service>.jsonl` (`ssh`, `telnet`, `ollama`, `docker`, `jenkins`, `kubernetes`, `etcd`, `comfyui`, `jupyter`, `litellm`, `astra`, `game`, `memcached`, `viewer`).
   - Files are **never rotated or deleted**, so no collected events are lost. Disk usage is tracked externally.
-- `app/logs/files/` — payload artifacts: HTTP payloads downloaded by bots under `<remote_ip>/...` with `_downloads.jsonl`, SCP/SFTP uploaded samples under `uploads/<sha256>` (deduplicated by SHA-256, max 64 MiB per file, manifest `uploads/_uploads.jsonl`), and game captcha recordings under `<remote_ip>/game_<unix>_<session>.webm` + `.json` (events/snapshots fallback) with `_gameplay.jsonl` manifest; upload events carry `extra.stored_file`.
+- `app/logs/files/` — payload artifacts: HTTP payloads downloaded by bots under `<remote_ip>/...` with `_downloads.jsonl`, SCP/SFTP uploaded samples under `uploads/<sha256>` (deduplicated by SHA-256, max 64 MiB per file, manifest `uploads/_uploads.jsonl`), and game captcha recordings under `<remote_ip>/game_<unix>_<session>.webm|.mp4` + `.json` (events/snapshots fallback) with `_gameplay.jsonl` manifest; in-progress games keep `<remote_ip>/game_<session>_partial.webm|.mp4|.json` updated every 2s until final upload; upload events carry `extra.stored_file`. Duplicate payload blobs can be hardlinked by SHA-256 to save space.
 - `app/geoip/` — optional DB-IP Lite CSV(.gz) files (`*country*.csv.gz`, `*asn*.csv.gz`, free CC BY 4.0 data from db-ip.com). When present, every event is enriched with `country`, `asn` and `as_org` at write time.
 
 Each JSONL line is one JSON event: `time`, `service`, `remote_ip` (IP only), `protocol`, `method`, `path`, `status`, `conn_id`, `seq`, `duration_ms`, `req_bytes`, `resp_bytes`, `fingerprint`, `country`/`asn`/`as_org`, `headers` (all request headers up to 16 KB), `body` (up to 64 KB), `response` (up to 8 KB), extracted `artifacts` and `extra` fields.
@@ -66,7 +70,8 @@ Features:
 - expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint
 - export matching events to JSON or CSV
 - viewer login audit: failed/successful Basic Auth attempts logged to `viewer.jsonl`
-- canary panel: shows recent reuse of planted credentials (Kubernetes kubeconfig/service account tokens, Docker registry/auth tokens, etcd credentials, Jenkins/GitHub/Telegram/OpenAI tokens, Jupyter/LiteLLM tokens) on any HTTP service; hits are also recorded as `canary` events. Click a hit to filter the log table to the target service/IP/time window and expand the matching request details
+- canary panel: shows recent reuse of planted credentials (Kubernetes kubeconfig/service account tokens, Docker registry/auth tokens, etcd credentials, Jenkins/GitHub/Telegram/OpenAI tokens, Jupyter/LiteLLM tokens) on any HTTP service; hits are also recorded as `canary` events. Shows five rows with internal scrolling and a **View all / Collapse** toggle; click a hit to filter the log table to the target service/IP/time window and expand the matching request details
+- game captcha panel: shows recent players/sessions with recorded time, IP/country, play duration, result/score and clickable gameplay video or events file links; five rows with scrolling and **View all / Collapse**; videos are served through the authenticated `/api/game/file` endpoint
 
 ## Running with Docker Compose
 
