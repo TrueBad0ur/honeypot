@@ -18,7 +18,7 @@ function startRecording(){
   try{
     if(window.MediaRecorder&&canvas.captureStream){
       var stream=canvas.captureStream(30);
-      var mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp8')?'video/webm;codecs=vp8':(MediaRecorder.isTypeSupported('video/webm')?'video/webm':'');
+      var mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp8')?'video/webm;codecs=vp8':(MediaRecorder.isTypeSupported('video/webm')?'video/webm':(MediaRecorder.isTypeSupported('video/mp4')?'video/mp4':''));
       if(mime){
         st.recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:700000});
         st.recorder.ondataavailable=function(e){if(e.data&&e.data.size){st.chunks.push(e.data);}};
@@ -67,7 +67,7 @@ async function uploadPartial(){
     fd.append('events',JSON.stringify({events:st.events,frames:st.frames,partial:true}));
     if(st.recorder&&st.chunks.length){
       var blob=new Blob(st.chunks,{type:st.recorder.mimeType||'video/webm'});
-      if(blob.size>0){fd.append('video',blob,'gameplay-partial.webm');}
+      if(blob.size>0){var pext=(st.recorder.mimeType||'').indexOf('mp4')>=0?'mp4':'webm';fd.append('video',blob,'gameplay-partial.'+pext);}
     }
     await fetch('/api/game/partial',{method:'POST',body:fd});
   }catch(e){}
@@ -83,7 +83,7 @@ async function uploadRecording(blob){
   fd.append('score_ai',String(st.aScore));
   fd.append('duration_ms',String(Math.round(nowMs()-st.startTime)));
   fd.append('events',JSON.stringify({events:st.events,frames:st.frames,media:st.recorder?st.recorder.mimeType:'snapshots'}));
-  if(blob&&blob.size>0){fd.append('video',blob,'gameplay.webm');}
+  if(blob&&blob.size>0){var ext=(blob.type||'').indexOf('mp4')>=0?'mp4':'webm';fd.append('video',blob,'gameplay.'+ext);}
   try{
     var res=await fetch('/api/game/record',{method:'POST',body:fd});
     var data=await res.json();

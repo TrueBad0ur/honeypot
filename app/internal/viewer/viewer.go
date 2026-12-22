@@ -77,6 +77,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("/api/export", s.handleExport)
 	mux.HandleFunc("/api/meta", s.handleMeta)
 	mux.HandleFunc("/api/system", s.handleSystem)
+	mux.HandleFunc("/api/game", s.handleGame)
 	s.http = &http.Server{
 		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))),
 		Handler:           s.auth(mux),

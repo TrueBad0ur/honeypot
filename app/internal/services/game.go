@@ -181,11 +181,15 @@ func (gs *gameService) record(w http.ResponseWriter, r *http.Request) {
 		"duration_ms":  strconv.FormatInt(durationMS, 10),
 	}
 	var video io.Reader
-	if file, _, err := r.FormFile("video"); err == nil {
+	videoExt := ".webm"
+	if file, hdr, err := r.FormFile("video"); err == nil {
 		defer file.Close()
 		video = file
+		if strings.HasSuffix(strings.ToLower(hdr.Filename), ".mp4") || strings.Contains(strings.ToLower(hdr.Header.Get("Content-Type")), "mp4") {
+			videoExt = ".mp4"
+		}
 	}
-	if saved, err := gs.saveRecord(ip, sessionID, result, scorePlayer, scoreAI, durationMS, eventsRaw, r.UserAgent(), video, partial); err == nil {
+	if saved, err := gs.saveRecord(ip, sessionID, result, scorePlayer, scoreAI, durationMS, eventsRaw, r.UserAgent(), video, videoExt, partial); err == nil {
 		for k, v := range saved {
 			extra[k] = v
 		}
@@ -210,7 +214,7 @@ func (gs *gameService) record(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, resp)
 }
 
-func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, scoreAI int, durationMS int64, eventsRaw, userAgent string, video io.Reader, partial bool) (map[string]string, error) {
+func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, scoreAI int, durationMS int64, eventsRaw, userAgent string, video io.Reader, videoExt string, partial bool) (map[string]string, error) {
 	if gs.l == nil || gs.l.log == nil {
 		return nil, fmt.Errorf("log unavailable")
 	}
@@ -242,12 +246,15 @@ func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, sco
 				return nil, closeErr
 			}
 			if n > 0 {
-				target := filepath.Join(baseDir, base+".webm")
+				if videoExt == "" {
+					videoExt = ".webm"
+				}
+				target := filepath.Join(baseDir, base+videoExt)
 				if err := os.Rename(tmp.Name(), target); err == nil {
 					_ = os.Chmod(target, 0o600)
 					out["has_video"] = "true"
-					out["video_file"] = base + ".webm"
-					out["video_path"] = filepath.ToSlash(filepath.Join("files", sanitizeGameIP(ip), base+".webm"))
+					out["video_file"] = base + videoExt
+					out["video_path"] = filepath.ToSlash(filepath.Join("files", sanitizeGameIP(ip), base+videoExt))
 					out["video_bytes"] = strconv.FormatInt(n, 10)
 					out["video_sha256"] = hex.EncodeToString(h.Sum(nil))
 				} else {
@@ -307,6 +314,7 @@ func (gs *gameService) saveRecord(ip, sessionID, result string, scorePlayer, sco
 	}
 	if !partial {
 		_ = os.Remove(filepath.Join(baseDir, "game_"+safeSession+"_partial.webm"))
+		_ = os.Remove(filepath.Join(baseDir, "game_"+safeSession+"_partial.mp4"))
 		_ = os.Remove(filepath.Join(baseDir, "game_"+safeSession+"_partial.json"))
 	}
 	return out, nil

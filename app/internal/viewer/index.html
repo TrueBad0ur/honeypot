@@ -48,6 +48,15 @@
   .canary-hit-id { color:var(--fg); font-weight:600; }
   .canary-hit-target { color:var(--muted); }
   .canary-hit-open { color:var(--accent); font-size:11px; white-space:nowrap; }
+  .game-panel { background:var(--panel); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
+  .game-panel h3 { margin:0; display:flex; align-items:center; gap:8px; color:var(--accent); }
+  .game-sessions { display:grid; gap:2px; max-height:220px; overflow:auto; margin-top:6px; }
+  .game-row { display:grid; grid-template-columns:170px 90px 160px minmax(0,1fr); gap:10px; padding:5px 6px; border-top:1px solid var(--border); font-size:12px; align-items:start; }
+  .game-row:first-child { border-top:0; }
+  .game-time { color:var(--fg); font-weight:600; font-variant-numeric:tabular-nums; }
+  .game-status { color:var(--muted); }
+  .game-file { color:var(--muted); overflow-wrap:anywhere; }
+  @media (max-width:720px) { .game-row { grid-template-columns:1fr; gap:2px; } }
   .match-highlight { background:var(--panel2); outline:1px solid var(--accent); }
   @media (max-width:720px) { .canary-hit { grid-template-columns:1fr; gap:2px; } }
   .chart { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; min-width:0; }
@@ -206,6 +215,10 @@
     <div class="card"><div class="card-label">Countries</div><div class="card-value" id="stat-countries">—</div></div>
     <div class="card"><div class="card-label">Artifact types</div><div class="card-value" id="stat-artifacts">—</div></div>
     <div class="card"><div class="card-label">Disk free</div><div class="card-value" id="stat-disk-free">—</div><div class="card-sub" id="stat-disk-detail"></div></div>
+  </div>
+  <div class="game-panel hidden" id="game-panel">
+    <h3>Game captcha sessions <span class="badge" id="game-count">0</span></h3>
+    <div class="game-sessions" id="game-sessions"><div class="muted">Loading…</div></div>
   </div>
   <div class="canary-panel" id="canary-panel">
     <h3>Canary token reuse <span class="badge" id="canary-count">0</span></h3>
@@ -1071,6 +1084,7 @@ async function loadFirstPage(isLive) {
     setShownStatus();
     scheduleStats(seq);
     loadCanary();
+    loadGame();
   } catch (err) {
     if (seq === state.querySeq) setStatus('Error: ' + (err && err.message ? err.message : String(err)));
   } finally {
@@ -1378,6 +1392,46 @@ function expandPendingEvent() {
   return true;
 }
 
+function formatGameDuration(ms) {
+  const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  if (sec < 60) return sec + 's';
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m + 'm ' + String(s).padStart(2, '0') + 's';
+}
+function renderGameSessions(data) {
+  const panel = $('game-panel'), box = $('game-sessions'), count = $('game-count');
+  if (!panel || !box) return;
+  const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+  const svc = $('f-service') ? $('f-service').value : 'all';
+  if (!sessions.length || (svc !== 'game' && svc !== 'all')) {
+    panel.classList.add('hidden');
+    return;
+  }
+  panel.classList.remove('hidden');
+  if (count) count.textContent = String(sessions.length);
+  box.textContent = '';
+  sessions.slice(0, 30).forEach((s) => {
+    const row = el('div', null, 'game-row');
+    row.appendChild(el('span', (s.remote_ip || '—') + (s.country ? ' · ' + s.country : ''), 'game-ip'));
+    row.appendChild(el('span', formatGameDuration(s.duration_ms), 'game-time'));
+    row.appendChild(el('span', (s.status || s.result || '—') + ' · ' + String(s.score_player || 0) + ':' + String(s.score_ai || 0), 'game-status'));
+    row.appendChild(el('span', s.video_file || s.events_file || 'no file', 'game-file'));
+    box.appendChild(row);
+  });
+}
+async function loadGame() {
+  try {
+    const res = await fetch('/api/game', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    renderGameSessions(await res.json());
+  } catch (err) {
+    const box = $('game-sessions');
+    if (box) {
+      box.textContent = '';
+      box.appendChild(el('div', 'Game panel error: ' + (err && err.message ? err.message : String(err)), 'muted'));
+    }
+  }
+}
 async function loadCanary() {
   try {
     const res = await fetch('/api/logs?service=canary&limit=12', { credentials: 'same-origin', cache: 'no-store' });
