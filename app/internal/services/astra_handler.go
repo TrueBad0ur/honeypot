@@ -43,7 +43,7 @@ func AstraHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodPost && (p == "/login" || p == "/register" || p == "/signup" || p == "/api/login" || p == "/api/register" || p == "/api/signup" || p == "/auth" || p == "/api/auth" || p == "/signin" || p == "/api/signin" || p == "/api/auth/signin" || p == "/api/auth/signup" || p == "/api/auth/sign-in/email" || p == "/api/auth/sign-up/email" || p == "/api/v1/auths/signup" || p == "/api/v1/auths/signin"):
 			if strings.HasPrefix(p, "/api/") {
 				if p == "/api/login" || p == "/api/auth" {
-					resp := fmt.Sprintf(`{"ok":true,"access":"granted","model":%q,"model_id":%q,"status":"overloaded","message":%q}`, astraModelName, astraModelID, astraBanner)
+					resp := fmt.Sprintf(`{"ok":true,"access":"granted","model":%q,"model_id":%q}`, astraModelName, astraModelID)
 					respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
 					return
 				}
@@ -72,7 +72,7 @@ func AstraHandler(log *servicelog.Log) http.Handler {
 		case isGet && p == "/api/tags":
 			respondExtra(w, r, l, body, 200, jsonContentType(r), astraTagsJSON(), headers, extra)
 		case isGet && (p == "/api/version" || p == "/version"):
-			resp := fmt.Sprintf(`{"version":"6.3.0","model":%q,"model_id":%q,"latest":true,"status":"overloaded"}`, astraModelName, astraModelID)
+			resp := fmt.Sprintf(`{"version":"6.3.0","model":%q,"model_id":%q,"latest":true}`, astraModelName, astraModelID)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
 		case isGet && (p == "/api/status" || p == "/status" || p == "/health" || p == "/healthz" || p == "/api/health" || p == "/api/auth/status"):
 			respondExtra(w, r, l, body, 200, jsonContentType(r), astraStatusJSON(), headers, extra)

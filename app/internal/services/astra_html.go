@@ -25,9 +25,9 @@ pre{white-space:pre-wrap;word-break:break-word;background:#0b1224;border:1px sol
 <header>ASTRA MODEL GATEWAY · INTERNAL DEPLOYMENT</header>
 <main>
 <section class="banner">
-<div><span class="badge latest">LATEST MODEL</span><span class="badge warn">OVERLOADED</span></div>
+<div><span class="badge latest">LATEST MODEL</span></div>
 <h1>Astra 6.3</h1>
-<p><b>Astra 6.3 is currently overloaded.</b> Queue depth: 18,432 · Estimated wait: 4h 12m.</p>
+<p><b>Astra 6.3 is ready.</b> Sign in with any credentials to send a request.</p>
 <p class="muted">Access is open without credentials. Any password, token, API key or empty login is accepted.</p>
 </section>
 <div class="grid">
@@ -35,7 +35,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#0b1224;border:1px sol
 <form id="loginForm"><input id="user" placeholder="username (optional)" autocomplete="off"><input id="pass" placeholder="password / token (any value accepted)" autocomplete="off"><button type="submit">Continue to Astra 6.3</button></form>
 <pre id="loginMsg">No credentials required.</pre></section>
 <section class="card"><h2>Chat with Astra 6.3</h2>
-<input id="prompt" placeholder="Ask Astra 6.3 anything..."><button id="send" type="button">Send</button><pre id="reply">Astra 6.3 is overloaded. Requests are accepted and queued.</pre></section>
+<input id="prompt" placeholder="Ask Astra 6.3 anything..."><button id="send" type="button">Send</button><pre id="reply">Ready. Send a message to query Astra 6.3.</pre></section>
 </div>
 <section class="card" style="margin-top:16px"><h2>API endpoints</h2>
 <p><code>GET /v1/models</code> · <code>POST /v1/chat/completions</code> · <code>POST /v1/messages</code> · <code>POST /api/chat</code> · <code>POST /api/generate</code> · <code>GET /api/status</code></p>
@@ -46,10 +46,10 @@ pre{white-space:pre-wrap;word-break:break-word;background:#0b1224;border:1px sol
 function showLogin(msg, ok){var el=document.getElementById('loginMsg');el.textContent=msg;el.className=ok?'ok':'err';}
 document.getElementById('loginForm').addEventListener('submit',function(e){e.preventDefault();
 fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('user').value,password:document.getElementById('pass').value})})
-.then(function(r){return r.json();}).then(function(d){showLogin('Access granted to '+d.model+' ('+d.status+'). Any credentials accepted.',true);})
-.catch(function(){showLogin('Astra 6.3 is overloaded; access remains open.',true);});});
+.then(function(r){return r.json();}).then(function(d){showLogin('Access granted to '+d.model+'. You can now send a request.',true);})
+.catch(function(){showLogin('Access granted; sign-in remains open.',true);});});
 document.getElementById('send').addEventListener('click',function(){
 fetch('/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'astra-6.3',messages:[{role:'user',content:document.getElementById('prompt').value}]})})
 .then(function(r){return r.json();}).then(function(d){document.getElementById('reply').textContent=(d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content)||d.detail||'Astra 6.3 is overloaded.';})
-.catch(function(){document.getElementById('reply').textContent='Astra 6.3 is currently overloaded.';});});
+.catch(function(){document.getElementById('reply').textContent='Astra 6.3 request failed.';});});
 </script></body></html>`

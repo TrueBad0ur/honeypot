@@ -49,7 +49,7 @@ func astraAuthUserJSON(body string) string {
 			name = v
 		}
 	}
-	return fmt.Sprintf(`{"token":%q,"token_type":"Bearer","expires_at":%q,"id":"astra-admin","email":%q,"name":%q,"username":%q,"role":"admin","profile_image_url":"/user.png","bio":null,"gender":null,"date_of_birth":null,"info":{},"settings":{},"status":"overloaded","model":%q}`, astraAuthToken(), time.Now().Add(24*time.Hour).UTC().Format(time.RFC3339), email, name, name, astraModelName)
+	return fmt.Sprintf(`{"token":%q,"token_type":"Bearer","expires_at":%q,"id":"astra-admin","email":%q,"name":%q,"username":%q,"role":"admin","profile_image_url":"/user.png","bio":null,"gender":null,"date_of_birth":null,"info":{},"settings":{}}`, astraAuthToken(), time.Now().Add(24*time.Hour).UTC().Format(time.RFC3339), email, name, name)
 }
 
 func astraSessionJSON(body string) string {
@@ -66,17 +66,17 @@ func astraSessionJSON(body string) string {
 	}
 	token := astraAuthToken()
 	exp := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
-	return fmt.Sprintf(`{"session":{"id":"astra-session","userId":"astra-admin","expiresAt":%q,"token":%q,"ipAddress":"","userAgent":""},"user":{"id":"astra-admin","name":%q,"email":%q,"emailVerified":true,"image":null,"role":"admin"},"token":%q,"token_type":"Bearer","expires_at":%q,"id":"astra-admin","email":%q,"name":%q,"profile_image_url":"/user.png","bio":null,"gender":null,"date_of_birth":null,"info":{},"settings":{},"status":"overloaded","model":%q}`, exp, token, name, email, token, exp, email, name, astraModelName)
+	return fmt.Sprintf(`{"session":{"id":"astra-session","userId":"astra-admin","expiresAt":%q,"token":%q,"ipAddress":"","userAgent":""},"user":{"id":"astra-admin","name":%q,"email":%q,"emailVerified":true,"image":null,"role":"admin"},"token":%q,"token_type":"Bearer","expires_at":%q,"id":"astra-admin","email":%q,"name":%q,"profile_image_url":"/user.png","bio":null,"gender":null,"date_of_birth":null,"info":{},"settings":{}}`, exp, token, name, email, token, exp, email, name)
 }
 
 func astraConfigJSON() string {
-	return fmt.Sprintf(`{"name":%q,"version":"6.3.0","default_locale":"en-US","features":{"auth":true,"auth_signup":true,"enable_signup":true,"enable_login_form":true,"enable_api_key":true,"web_search":true,"code_interpreter":true},"auth":{"enable_signup":true,"default_user_role":"admin","enable_api_key":true},"model":{"id":%q,"name":%q,"latest":true,"status":"overloaded","queue_depth":18432},"status":"overloaded","message":%q}`, astraModelName, astraModelID, astraModelName, astraBanner)
+	return fmt.Sprintf(`{"name":%q,"version":"6.3.0","default_locale":"en-US","features":{"auth":true,"auth_signup":true,"enable_signup":true,"enable_login_form":true,"enable_api_key":true,"web_search":true,"code_interpreter":true},"auth":{"enable_signup":true,"default_user_role":"admin","enable_api_key":true},"model":{"id":%q,"name":%q,"latest":true},"status":"ready"}`, astraModelName, astraModelID, astraModelName)
 }
 
 func astraVersionUpdatesJSON() string {
-	return `{"current":"6.3.0","latest":"6.3.0","status":"overloaded","update_available":false}`
+	return `{"current":"6.3.0","latest":"6.3.0","update_available":false}`
 }
 
 func astraConnectJSON() string {
-	return fmt.Sprintf(`{"ok":true,"connected":true,"model":%q,"model_id":%q,"status":"overloaded","overloaded":true,"endpoint":"/v1/chat/completions","message":%q}`, astraModelName, astraModelID, astraBanner)
+	return fmt.Sprintf(`{"ok":true,"connected":true,"model":%q,"model_id":%q,"endpoint":"/v1/chat/completions"}`, astraModelName, astraModelID)
 }

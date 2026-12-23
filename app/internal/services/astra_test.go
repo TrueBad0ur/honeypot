@@ -12,7 +12,7 @@ func TestAstraModelPortal(t *testing.T) {
 	h := AstraHandler(log)
 
 	rec := request(t, h, "GET", "/", "")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Astra 6.3") || !strings.Contains(rec.Body.String(), "OVERLOADED") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Astra 6.3") || strings.Contains(rec.Body.String(), "OVERLOADED") {
 		t.Fatalf("portal page: %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -73,7 +73,7 @@ func TestAstraAuthSessionAndConnect(t *testing.T) {
 
 	signinBody := `{"email":"admin@localhost","password":"admin"}`
 	rec = requestWithHeaders(t, h, "POST", "/api/v1/auths/signin", signinBody, map[string]string{"Content-Type": "application/json"})
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"token"`) || !strings.Contains(rec.Body.String(), `"status":"overloaded"`) {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"token"`) || !strings.Contains(rec.Body.String(), `"role":"admin"`) || strings.Contains(rec.Body.String(), "overloaded") {
 		t.Fatalf("signin: %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -84,7 +84,7 @@ func TestAstraAuthSessionAndConnect(t *testing.T) {
 		}
 	}
 	rec = request(t, h, "GET", "/connect", "")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"connected":true`) || !strings.Contains(rec.Body.String(), `"overloaded":true`) {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"connected":true`) || strings.Contains(rec.Body.String(), "overloaded") {
 		t.Fatalf("connect: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = requestWithHeaders(t, h, "POST", "/api/v1/chat/completions", `{"model":"astra-6.3","stream":true,"messages":[{"role":"user","content":"hi"}]}`, map[string]string{"Content-Type": "application/json"})

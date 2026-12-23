@@ -16,11 +16,11 @@ func astraStatusJSON() string {
 }
 
 func astraModelsJSON() string {
-	return fmt.Sprintf(`{"object":"list","data":[{"id":%q,"object":"model","created":1797000000,"owned_by":"astra","status":"overloaded","latest":true,"display_name":%q},{"id":"astra-6.3-pro","object":"model","created":1797000000,"owned_by":"astra","status":"overloaded","latest":false},{"id":"gpt-4o","object":"model","created":1727078400,"owned_by":"openai"}]}`, astraModelID, astraModelName)
+	return fmt.Sprintf(`{"object":"list","data":[{"id":%q,"object":"model","created":1797000000,"owned_by":"astra","latest":true,"display_name":%q},{"id":"astra-6.3-pro","object":"model","created":1797000000,"owned_by":"astra","latest":false},{"id":"gpt-4o","object":"model","created":1727078400,"owned_by":"openai"}]}`, astraModelID, astraModelName)
 }
 
 func astraTagsJSON() string {
-	return `{"models":[{"name":"astra:6.3","model":"astra:6.3","modified_at":"2026-12-01T10:00:00Z","size":987654321012,"digest":"astra63overloaded","details":{"family":"astra","parameter_size":"6.3T","quantization_level":"FP8"},"status":"overloaded","latest":true}]}`
+	return `{"models":[{"name":"astra:6.3","model":"astra:6.3","modified_at":"2026-12-01T10:00:00Z","size":987654321012,"digest":"astra63simulated","details":{"family":"astra","parameter_size":"6.3T","quantization_level":"FP8"},"latest":true}]}`
 }
 
 func astraInferenceJSON(path string, now int64) string {
