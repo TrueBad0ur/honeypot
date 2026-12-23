@@ -453,6 +453,24 @@ func (s *Session) emulateDepth(line string, depth int) string {
 			}
 			word, rest := firstWord(seg)
 			skipOp := (part.op == "&&" && s.LastExit != 0) || (part.op == "||" && s.LastExit == 0)
+			if !skipOp && framesActive(frames) && word == "!" {
+				if rest != "" {
+					s.emulateDepth(rest, depth+1)
+				}
+				if s.LastExit == 0 {
+					s.LastExit = 1
+				} else {
+					s.LastExit = 0
+				}
+				continue
+			}
+			if !skipOp && framesActive(frames) && (word == "return" || word == "exit") {
+				s.LastExit = 0
+				if n, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil {
+					s.LastExit = n
+				}
+				return out.String()
+			}
 			switch word {
 			case "if":
 				ok := false
@@ -982,6 +1000,20 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		if len(restArgs) > 0 && restArgs[0] == "--" {
 			s.Positional = append([]string(nil), restArgs[1:]...)
 		}
+		return ""
+	case "shift":
+		n := 1
+		if len(restArgs) > 0 {
+			if v, err := strconv.Atoi(restArgs[0]); err == nil && v >= 0 {
+				n = v
+			}
+		}
+		if n >= len(s.Positional) {
+			s.Positional = nil
+		} else {
+			s.Positional = append([]string(nil), s.Positional[n:]...)
+		}
+		s.LastExit = 0
 		return ""
 	case "eval":
 		inner := strings.TrimSpace(rest)
@@ -1743,6 +1775,51 @@ func prettyUptime(seconds float64) string {
 		return "up 0 minutes"
 	}
 	return "up " + strings.Join(parts, ", ")
+}
+
+// simulateUtilityProbe answers the bot's shell-utility availability probe.
+// The probe defines _filter_find_utility/_filter_try and loops over a list of
+// base utilities, printing utilities-ok or utility-failed and exiting. The
+// generic parser is deliberately lightweight and cannot model function return
+// propagation through nested if/then blocks, so emulate the probe directly.
+func (s *Session) simulateUtilityProbe(line string) (string, bool) {
+	if !strings.Contains(line, "_filter_find_utility") || !strings.Contains(line, "for _filter_utility in") {
+		return "", false
+	}
+	fields := strings.Fields(line)
+	if len(fields) > 0 {
+		first := fields[0]
+		if first == "ash" || first == "ksh" || strings.HasSuffix(first, "/ash") || strings.HasSuffix(first, "/ksh") {
+			return "", false
+		}
+	}
+	marker := regexp.MustCompile(`check_[0-9a-fA-F]+_begin`).FindString(line)
+	if marker == "" {
+		return "", false
+	}
+	endMarker := strings.Replace(marker, "_begin", "_end", 1)
+	status := 0
+	if idx := strings.Index(line, "for _filter_utility in"); idx >= 0 {
+		rest := line[idx+len("for _filter_utility in"):]
+		if semi := strings.Index(rest, ";"); semi >= 0 {
+			rest = rest[:semi]
+		}
+		for _, utility := range strings.Fields(rest) {
+			utility = strings.Trim(utility, `"'`)
+			if utility == "" {
+				continue
+			}
+			if utility != "true" && utility != "false" && utility != "cat" && utility != "head" && utility != "tail" &&
+				utility != "sort" && utility != "wc" && utility != "date" && utility != "uname" && toolPath(utility) == "" {
+				status = 1
+				break
+			}
+		}
+	}
+	if status != 0 {
+		return fmt.Sprintf("\n%s\nutility-failed\n\n%s:%d\n", marker, endMarker, status), true
+	}
+	return fmt.Sprintf("\n%s\nutilities-ok\n\n%s:0\n", marker, endMarker), true
 }
 
 // simulateShellBehaviorProbe answers a common multi-line bot probe that checks
@@ -3436,7 +3513,7 @@ func applySed(input string, args []string) string {
 
 func toolPath(name string) string {
 	switch name {
-	case "sh", "bash", "dash":
+	case "sh", "bash", "dash", "zsh":
 		return "/bin/" + name
 	case "cat", "ls", "chmod", "chown", "rm", "mv", "cp", "mkdir", "touch", "uname",
 		"hostname", "grep", "egrep", "awk", "sed", "base64", "ssh", "scp", "ssh-keygen", "curl",
@@ -3446,7 +3523,10 @@ func toolPath(name string) string {
 		"xz", "find", "kill", "pkill", "killall", "netstat", "ss", "ifconfig", "ip", "ps",
 		"top", "free", "df", "w", "who", "last", "lscpu", "lspci", "dmidecode", "mount",
 		"lsblk", "iptables", "passwd", "useradd", "usermod", "chsh", "telnet",
-		"apt", "apt-get", "dpkg", "stat":
+		"apt", "apt-get", "dpkg", "stat", "true", "false", "echo", "printf", "test",
+		"sort", "head", "tail", "wc", "date", "cut", "tr", "uniq", "which", "readlink",
+		"dirname", "basename", "seq", "tee", "xargs", "dd", "od", "strings", "file",
+		"sha256sum", "md5sum", "env", "id", "groups", "pwd", "sleep", "ln", "rmdir":
 		return "/usr/bin/" + name
 	}
 	return ""

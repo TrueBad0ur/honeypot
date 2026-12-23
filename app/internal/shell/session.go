@@ -137,6 +137,9 @@ func (s *Session) Emulate(line string) string {
 	if out, ok := s.simulateShellBehaviorProbe(line); ok {
 		return out
 	}
+	if out, ok := s.simulateUtilityProbe(line); ok {
+		return out
+	}
 	return s.emulateDepth(line, 0)
 }
 
