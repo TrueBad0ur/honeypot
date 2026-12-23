@@ -60,3 +60,51 @@ func TestAstraModelPortal(t *testing.T) {
 		t.Fatalf("chat event extra = %+v", chatEv.Extra)
 	}
 }
+
+func TestAstraAuthSessionAndConnect(t *testing.T) {
+	log, dir := testLog(t)
+	h := AstraHandler(log)
+
+	signupBody := `{"email":"a@x.io","password":"Pwn3d!2026x","name":"admin"}`
+	rec := requestWithHeaders(t, h, "POST", "/api/v1/auths/signup", signupBody, map[string]string{"Content-Type": "application/json"})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"token"`) || !strings.Contains(rec.Body.String(), `"role":"admin"`) {
+		t.Fatalf("signup: %d %s", rec.Code, rec.Body.String())
+	}
+
+	signinBody := `{"email":"admin@localhost","password":"admin"}`
+	rec = requestWithHeaders(t, h, "POST", "/api/v1/auths/signin", signinBody, map[string]string{"Content-Type": "application/json"})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"token"`) || !strings.Contains(rec.Body.String(), `"status":"overloaded"`) {
+		t.Fatalf("signin: %d %s", rec.Code, rec.Body.String())
+	}
+
+	for _, p := range []string{"/api/v1/auths/", "/api/auth/get-session", "/api/config", "/api/version/updates", "/register", "/admin", "/dashboard"} {
+		rec = request(t, h, "GET", p, "")
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", p, rec.Code, rec.Body.String())
+		}
+	}
+	rec = request(t, h, "GET", "/connect", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"connected":true`) || !strings.Contains(rec.Body.String(), `"overloaded":true`) {
+		t.Fatalf("connect: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestWithHeaders(t, h, "POST", "/api/v1/chat/completions", `{"model":"astra-6.3","stream":true,"messages":[{"role":"user","content":"hi"}]}`, map[string]string{"Content-Type": "application/json"})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "data: ") || !strings.Contains(rec.Body.String(), `"model":"astra-6.3"`) {
+		t.Fatalf("stream alias: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestWithHeaders(t, h, "CONNECT", "/", "", nil)
+	if rec.Code != 405 {
+		t.Fatalf("CONNECT: %d %s", rec.Code, rec.Body.String())
+	}
+
+	evs := readEvents(t, dir, "astra")
+	var signinEv *servicelog.Event
+	for i := range evs {
+		if evs[i].Method == "POST" && evs[i].Path == "/api/v1/auths/signin" {
+			signinEv = &evs[i]
+			break
+		}
+	}
+	if signinEv == nil || signinEv.Body != signinBody || signinEv.Extra["email"] != "admin@localhost" || signinEv.Extra["password"] != "admin" {
+		t.Fatalf("signin event = %+v", signinEv)
+	}
+}
