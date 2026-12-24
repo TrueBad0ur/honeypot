@@ -104,4 +104,12 @@ func TestNewProbeAdaptations(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"version":3`) {
 		t.Fatalf("game map: %d %s", rec.Code, rec.Body.String())
 	}
+	rec = request(t, game, "GET", "/RDWeb/Pages/en-US/login.aspx", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "RD Web Access") {
+		t.Fatalf("RDWeb login: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = request(t, game, "GET", "/RDWeb/Feed/webfeed.aspx", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "prod-desktop") {
+		t.Fatalf("RDWeb feed: %d %s", rec.Code, rec.Body.String())
+	}
 }

@@ -35,6 +35,7 @@ type Config struct {
 	LiteLLMPort   uint
 	AstraPort     uint
 	GamePort      uint
+	RDPPort       uint
 	MemcachedPort uint
 	TelnetPort    uint
 	ViewerPort    uint
@@ -69,6 +70,7 @@ func Default() Config {
 		LiteLLMPort:   4000,
 		AstraPort:     7860,
 		GamePort:      8000,
+		RDPPort:       3389,
 		MemcachedPort: 11211,
 		TelnetPort:    23,
 		ViewerPort:    8443,

@@ -79,6 +79,12 @@ func (gs *gameService) route(w http.ResponseWriter, r *http.Request) {
 	}
 	body := readBody(r)
 	p := r.URL.Path
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodPost {
+		if resp, ct, ok := rdwebResponse(p); ok {
+			respondExtra(w, r, gs.l, body, 200, ct, resp, nil, map[string]string{"rdweb": "true"})
+			return
+		}
+	}
 	if resp, ct, ok := decoySecretResponse(r); ok {
 		respond(w, r, gs.l, body, 200, ct, resp, nil)
 		return

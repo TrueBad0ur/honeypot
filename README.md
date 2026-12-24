@@ -1,6 +1,6 @@
 # SSH Honeypot
 
-Multi-service honeypot: fake SSH shell plus emulated **Ollama**, **Docker Engine API**, **Jenkins**, **Kubernetes (API + kubelet)**, **etcd**, **ComfyUI**, **Jupyter**, **LiteLLM**, **Astra 6.3 model portal**, **web game captcha**, **Memcached** and **Telnet** services, with per-service JSONL logs, optional GeoIP/ASN enrichment and a built-in HTTPS log viewer.
+Multi-service honeypot: fake SSH shell plus emulated **Ollama**, **Docker Engine API**, **Jenkins**, **Kubernetes (API + kubelet)**, **etcd**, **ComfyUI**, **Jupyter**, **LiteLLM**, **Astra 6.3 model portal**, **web game captcha**, **RDP**, **Memcached** and **Telnet** services, with per-service JSONL logs, optional GeoIP/ASN enrichment and a built-in HTTPS log viewer.
 
 All services emulate plausible responses and record attacker requests. Nothing submitted by an attacker is executed, downloaded or written outside the honeypot's own state/log files.
 
@@ -25,7 +25,8 @@ _Log viewer dashboard: world map heatmap, per-service stats, game captcha sessio
 | Jupyter | 8888 | 8888 | `/login`, `/api`, `/api/kernels*`, `/api/sessions`, `/api/contents*`, `/tree`, `/metrics`, `/mcp`, `/sse`, `/messages`, `/app-ads.txt` |
 | LiteLLM | 4000 | 4000 | `/health*`, `/models`, `/v1/models`, `/model/info`, `/key/info`, `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/embeddings`, `/v1/responses`, `/mcp`, `/sse`, `/messages` |
 | Astra 6.3 model portal | 3000, 1234, 7860, 8000 | 7860 | Open-access model UI/API: `/`, `/login`, `/api/login` accepts any credentials/token; OpenAI/OpenCode-compatible `/v1/models`, `/v1/chat/completions` (including `stream: true` SSE), `/v1/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`; Ollama-compatible `/api/chat`, `/api/generate`, `/api/tags`; `/api/status` always reports latest `Astra 6.3` as overloaded; prompts and API keys are logged |
-| Web game captcha | 80 | 8000 | `/` Pong captcha (win 5 points to unlock `/console`), `/game.js`, `/api/game/start`, `/api/game/partial` (periodic WebM/MP4 partial recording), `/api/game/record` (final WebM/MP4 gameplay + events upload), `/console` and `/console/api/secrets` behind win cookie |
+| Web game captcha | 80 | 8000 | `/` Pong captcha (win 5 points to unlock `/console`), `/game.js`, `/api/game/start`, `/api/game/partial` (periodic WebM/MP4 partial recording), `/api/game/record` (final WebM/MP4 gameplay + events upload), `/console` and `/console/api/secrets` behind win cookie; RD Web Access paths `/RDWeb/Pages/en-US/login.aspx`, `/RDWeb/Feed/webfeed.aspx`, `/rpc/rpcproxy.dll` |
+| RDP | 3389 | 3389 | X.224 Connection Request/Confirm negotiation (`TLS`/`HYBRID`/`RDSTLS`/`RDP`), `mstshash` cookie/username capture, TLS handshake with self-signed `rdp.crt`, post-TLS CredSSP/MCS payload preview and `rdp.jsonl` logging |
 | Memcached | 11211 | 11211 | Text protocol: `stats`, `version`, `get/gets`, `set/add/replace/append/prepend/cas`, `delete`, `flush_all` |
 | Log viewer | 5 | 8443 | HTTPS self-signed, HTTP Basic Auth (`VIEWER_USER` / `VIEWER_PASSWORD`) |
 
@@ -36,7 +37,7 @@ Ports can be changed or disabled (`0`) with the corresponding `--<service>-port`
 Host paths when running with Docker (mounted into `/project`):
 
 - `app/keys/` — SSH host key `id_rsa` (Ed25519, generated on first start if missing), `viewer.crt`/`viewer.key` and `kubernetes.crt`/`kubernetes.key`.
-- `app/logs/` — append-only daily files, one per service: `app/logs/YYYY-MM-DD/<service>.jsonl` (`ssh`, `telnet`, `ollama`, `docker`, `jenkins`, `kubernetes`, `etcd`, `comfyui`, `jupyter`, `litellm`, `astra`, `game`, `memcached`, `viewer`).
+- `app/logs/` — append-only daily files, one per service: `app/logs/YYYY-MM-DD/<service>.jsonl` (`ssh`, `telnet`, `ollama`, `docker`, `jenkins`, `kubernetes`, `etcd`, `comfyui`, `jupyter`, `litellm`, `astra`, `game`, `rdp`, `memcached`, `viewer`).
   - Files are **never rotated or deleted**, so no collected events are lost. Disk usage is tracked externally.
 - `app/logs/files/` — payload artifacts: HTTP payloads downloaded by bots under `<remote_ip>/...` with `_downloads.jsonl`, SCP/SFTP uploaded samples under `uploads/<sha256>` (deduplicated by SHA-256, max 64 MiB per file, manifest `uploads/_uploads.jsonl`), and game captcha recordings under `<remote_ip>/game_<unix>_<session>.webm|.mp4` + `.json` (events/snapshots fallback) with `_gameplay.jsonl` manifest; in-progress games keep `<remote_ip>/game_<session>_partial.webm|.mp4|.json` updated every 2s until final upload; upload events carry `extra.stored_file`. Duplicate payload blobs can be hardlinked by SHA-256 to save space.
 - `app/geoip/` — optional DB-IP Lite CSV(.gz) files (`*country*.csv.gz`, `*asn*.csv.gz`, free CC BY 4.0 data from db-ip.com). When present, every event is enriched with `country`, `asn` and `as_org` at write time.
@@ -136,6 +137,7 @@ VIEWER_PASSWORD=change-me ./server fakeshell -p 2222 -k keys/id_rsa -C
 | `--litellm-port` | LiteLLM port (default 4000) |
 | `--astra-port` | Astra 6.3 model portal port (default 7860) |
 | `--game-port` | Web game captcha port (default 8000) |
+| `--rdp-port` | RDP honeypot port (default 3389) |
 | `--memcached-port` | Memcached port (default 11211) |
 | `--telnet-port` | Telnet port (default 23) |
 | `--viewer-port` | HTTPS viewer port (default 8443) |

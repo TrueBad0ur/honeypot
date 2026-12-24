@@ -174,7 +174,7 @@ type Filter struct {
 
 var services = []string{
 	"ssh", "ollama", "docker", "jenkins", "kubernetes",
-	"etcd", "comfyui", "jupyter", "litellm", "astra", "game", "memcached", "telnet", "canary", "viewer",
+	"etcd", "comfyui", "jupyter", "litellm", "astra", "game", "rdp", "memcached", "telnet", "canary", "viewer",
 }
 
 // Services returns the known service names for UI filters.

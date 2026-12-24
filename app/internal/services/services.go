@@ -64,6 +64,7 @@ func New(cfg config.Config, log *servicelog.Log) (*Manager, error) {
 	}
 	tcpSpecs := []tcpSpec{
 		{name: "telnet", port: cfg.TelnetPort, handler: TelnetHandler(log)},
+		{name: "rdp", port: cfg.RDPPort, handler: RDPHandler(log, cfg.CertDir)},
 		{name: "memcached", port: cfg.MemcachedPort, handler: MemcachedHandler(log)},
 	}
 

@@ -42,6 +42,7 @@ func main() {
 	flaggy.UInt(&cfg.LiteLLMPort, "", "litellm-port", "LiteLLM honeypot port (0 disables)")
 	flaggy.UInt(&cfg.AstraPort, "", "astra-port", "Astra model portal honeypot port (0 disables)")
 	flaggy.UInt(&cfg.GamePort, "", "game-port", "Web game captcha honeypot port (0 disables)")
+	flaggy.UInt(&cfg.RDPPort, "", "rdp-port", "RDP honeypot port (default 3389, 0 disables)")
 	flaggy.UInt(&cfg.MemcachedPort, "", "memcached-port", "Memcached honeypot port (0 disables)")
 	flaggy.UInt(&cfg.TelnetPort, "", "telnet-port", "Telnet honeypot port (0 disables)")
 	flaggy.UInt(&cfg.ViewerPort, "", "viewer-port", "HTTPS log viewer port (0 disables)")
