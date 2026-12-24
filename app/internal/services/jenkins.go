@@ -206,7 +206,7 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 405, "text/plain; charset=utf-8", "Method Not Allowed\n", headers)
 		case r.Method == http.MethodGet && routePath == "/login":
 			respond(w, r, l, body, 200, "text/html; charset=utf-8", jenkinsLoginPage, headers)
-		case r.Method == http.MethodPost && routePath == "/j_spring_security_check":
+		case r.Method == http.MethodPost && (routePath == "/j_spring_security_check" || routePath == "/j_acegi_security_check"):
 			if isForm {
 				u := jenkinsFormValue(body, "j_username")
 				p := jenkinsFormValue(body, "j_password")
@@ -257,6 +257,38 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"UP","components":{"diskSpace":{"status":"UP"},"jenkins":{"status":"UP","details":{"version":"2.492.1"}}}}`, headers)
 		case r.Method == http.MethodGet && routePath == "/whoAmI/api/json":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"name":"anonymous","authenticated":false,"authorities":["anonymous"]}`, headers)
+		case r.Method == http.MethodGet && (routePath == "/me/api/json" || routePath == "/me"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"_class":"hudson.model.Hudson$Anon","id":"admin","fullName":"admin","email":"admin@prod.local","authenticated":true,"authorities":["authenticated","admin"]}`, headers)
+		case r.Method == http.MethodGet && (routePath == "/asynchPeople/api/json" || routePath == "/people/api/json" || routePath == "/asynchPeople/" || routePath == "/asynchPeople"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"_class":"hudson.model.View$AsynchPeople","users":[{"id":"admin","fullName":"admin","email":"admin@prod.local"},{"id":"deploy","fullName":"Deploy Bot","email":"deploy@prod.local"}]}`, headers)
+		case r.Method == http.MethodGet && routePath == "/securityRealm/api/json":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"_class":"hudson.security.HudsonPrivateSecurityRealm","allowsSignup":true,"captchaSupported":false}`, headers)
+		case r.Method == http.MethodGet && routePath == "/securityRealm/createAccount":
+			respond(w, r, l, body, 200, "text/html; charset=utf-8", jenkinsLoginPage, headers)
+		case r.Method == http.MethodPost && routePath == "/securityRealm/createAccount":
+			if isForm {
+				for k, dst := range map[string]string{"username": "username", "password1": "password", "password2": "password2", "fullname": "fullname", "email": "email"} {
+					if v := jenkinsFormValue(body, k); v != "" {
+						extra[dst] = v
+					}
+				}
+			}
+			headers["Location"] = "/"
+			respondExtra(w, r, l, body, 302, "text/html; charset=utf-8", "", headers, extra)
+		case r.Method == http.MethodGet && routePath == "/config.xml":
+			respond(w, r, l, body, 200, "application/xml; charset=utf-8", "<hudson><version>2.492.1</version><useSecurity>true</useSecurity><numExecutors>2</numExecutors><secret>admin-simulated-token</secret><githubToken>ghp_simulated1234567890abcdef</githubToken></hudson>\n", headers)
+		case r.Method == http.MethodGet && (routePath == "/credentials/api/json" || routePath == "/credentials/store/system/domain/_/api/json" || routePath == "/credential-store/domain/_/api/json" || routePath == "/credentials/"):
+			respond(w, r, l, body, 200, jsonContentType(r), fmt.Sprintf(`{"_class":"com.cloudbees.plugins.credentials.CredentialsStoreAction$DomainWrapper","credentials":[{"id":"jenkins-admin-token","type":"org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl","secret":"admin-simulated-token"},{"id":"docker-registry","type":"org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl","secret":%q},{"id":"kube-token","type":"org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl","secret":%q},{"id":"github-token","type":"org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl","secret":"ghp_simulated1234567890abcdef"}]}`, canary.DockerToken, canary.KubernetesToken), headers)
+		case r.Method == http.MethodGet && (routePath == "/manage/api/json" || routePath == "/systemInfo" || routePath == "/overallLoad/api/json" || routePath == "/loadStatistics/api/json" || routePath == "/rssAll" || routePath == "/userContent/" || routePath == "/audit" || routePath == "/logs" || routePath == "/events" || routePath == "/history"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"ok","mode":"NORMAL","nodeName":"","jobs":1,"busyExecutors":0,"queueLength":0}`, headers)
+		case r.Method == http.MethodGet && (routePath == "/robots.txt" || routePath == "/userContent/robots.txt"):
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow: /script\n", headers)
+		case r.Method == http.MethodGet && routePath == "/hudson":
+			respond(w, r, l, body, 302, "text/html; charset=utf-8", "", map[string]string{"Location": "/"})
+		case r.Method == http.MethodGet && routePath == "/v2/_catalog":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"repositories":["prod-deploy","jenkins-agent","astra-6.3"]}`, headers)
+		case r.Method == http.MethodPost && routePath == "/cli":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "Jenkins CLI\n", headers)
 		case r.Method == http.MethodGet && routePath == "/computer/api/json":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"_class":"hudson.model.ComputerSet","busyExecutors":0,"totalExecutors":2,"computer":[{"displayName":"Built-In Node","offline":false,"numExecutors":2}]}`, headers)
 		case r.Method == http.MethodGet && routePath == "/queue/api/json":

@@ -58,6 +58,16 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, jsonContentType(r), `{"paths":["/api","/api/v1","/apis","/version","/healthz","/openapi/v2"],"serverAddressByClientCIDRs":[{"clientCIDR":"0.0.0.0/0","serverAddress":"10.0.0.5:6443"}],"anonymousAuth":true,"serverVersion":"v1.29.4"}`, nil)
 		case r.Method == http.MethodGet && p == "/version":
 			respond(w, r, l, body, 200, jsonContentType(r), kubeVersionJSON, nil)
+		case r.Method == http.MethodGet && p == "/favicon.ico":
+			respond(w, r, l, body, 204, "image/x-icon", "", nil)
+		case r.Method == http.MethodGet && p == "/robots.txt":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow: /api\n", nil)
+		case r.Method == http.MethodGet && p == "/.well-known/openid-configuration":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"issuer":"https://kubernetes.default.svc","jwks_uri":"https://kubernetes.default.svc/openid/v1/jwks","response_types_supported":["id_token"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"]}`, nil)
+		case r.Method == http.MethodGet && (p == "/apis/rbac.authorization.k8s.io" || p == "/apis/rbac.authorization.k8s.io/"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"kind":"APIGroup","apiVersion":"v1","name":"rbac.authorization.k8s.io","versions":[{"groupVersion":"rbac.authorization.k8s.io/v1","version":"v1"}],"preferredVersion":{"groupVersion":"rbac.authorization.k8s.io/v1","version":"v1"}}`, nil)
+		case r.Method == http.MethodGet && (p == "/api/v1/endpoints" || strings.HasSuffix(p, "/endpoints")):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"kind":"EndpointsList","apiVersion":"v1","metadata":{"resourceVersion":"12345"},"items":[{"metadata":{"name":"kubernetes","namespace":"default"},"subsets":[{"addresses":[{"ip":"10.0.0.5"}],"ports":[{"name":"https","port":6443,"protocol":"TCP"}]}]}]}`, nil)
 		case r.Method == http.MethodGet && (p == "/healthz" || p == "/livez" || p == "/readyz"):
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "ok", nil)
 		case r.Method == http.MethodGet && p == "/metrics":

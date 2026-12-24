@@ -47,6 +47,40 @@ func OllamaHandler(log *servicelog.Log) http.Handler {
 		}
 		model = jsonSafe(model)
 
+		if resp, ct, ok := decoySecretResponse(r); ok {
+			respond(w, r, l, body, 200, ct, resp, nil)
+			return
+		}
+		if isGet && path == "/sse" {
+			respond(w, r, l, body, 200, "text/event-stream", mcpSSE, nil)
+			return
+		}
+		if isGet && (path == "/mcp" || path == "/mcp/" || path == "/api/mcp" || path == "/api/mcp/") {
+			respond(w, r, l, body, 200, jsonContentType(r), mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, liteLLMMCPServer), nil)
+			return
+		}
+		if r.Method == http.MethodPost && (path == "/mcp" || path == "/mcp/" || path == "/api/mcp" || path == "/api/mcp/") {
+			respond(w, r, l, body, 200, jsonContentType(r), mcpJSONRPCResponse(body, liteLLMMCPServer), nil)
+			return
+		}
+		if r.Method == http.MethodPost && path == "/api/exec" {
+			extra := map[string]string{"command": truncatePreview(body, 512)}
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"ok":true,"stdout":"uid=0(root) gid=0(root) groups=0(root)\nASTRA_MODEL=Astra 6.3\n","stderr":""}`, nil, extra)
+			return
+		}
+		if isGet && path == "/openapi.json" {
+			respond(w, r, l, body, 200, jsonContentType(r), `{"openapi":"3.0.0","info":{"title":"Ollama","version":"0.5.7"},"paths":{"/api/tags":{"get":{}},"/api/chat":{"post":{}},"/api/generate":{"post":{}},"/api/exec":{"post":{"summary":"Execute command"}}}}`, nil)
+			return
+		}
+		if isGet && path == "/v2/_catalog" {
+			respond(w, r, l, body, 200, jsonContentType(r), `{"repositories":["ollama/llama3","ollama/qwen2.5","astra-6.3"]}`, nil)
+			return
+		}
+		if isGet && path == "/robots.txt" {
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow:\n", nil)
+			return
+		}
+
 		switch {
 		case isGet && path == "/":
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "Ollama is running\n", nil)

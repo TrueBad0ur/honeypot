@@ -164,6 +164,10 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			}
 		}
 
+		if resp, ct, ok := decoySecretResponse(r); ok {
+			respondExtra(w, r, l, body, 200, ct, resp, nil, extra)
+			return
+		}
 		if r.Method == http.MethodGet && (p == "/sse" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")) && (p == "/sse" || p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
 			respondExtra(w, r, l, body, 200, "text/event-stream", mcpSSE, nil, extra)
 			return
@@ -188,6 +192,18 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, body, 302, "text/html; charset=utf-8", jupyterLoginPage, map[string]string{"Location": "/login"}, extra)
 		case r.Method == http.MethodOptions && (p == "/" || p == "" || p == "/api" || p == "/api/"):
 			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", "", map[string]string{"Allow": "GET, HEAD, POST, OPTIONS", "Access-Control-Allow-Origin": "*"}, extra)
+		case r.Method == http.MethodGet && p == "/ping":
+			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", "pong", nil, extra)
+		case r.Method == http.MethodGet && (p == "/health" || p == "/api/health"):
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"status":"ok","version":"6.5.4"}`, nil, extra)
+		case r.Method == http.MethodGet && p == "/api/v1/version":
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"version":"6.5.4"}`, nil, extra)
+		case r.Method == http.MethodPost && p == "/api/check_loader_version":
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"version":"1.0.0","platform":0,"status":"ok","hash":"4d10bd4d5be2090137ff8e4f349d3ddc"}`, nil, extra)
+		case r.Method == http.MethodPost && (p == "/connect" || p == "/api/connect"):
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"connected":true,"session_id":"jupyter-simulated-session","status":"ok"}`, nil, extra)
+		case r.Method == http.MethodGet && p == "/robots.txt":
+			respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow: /api\n", nil, extra)
 		case r.Method == http.MethodGet && p == "/login":
 			respondExtra(w, r, l, body, 200, "text/html; charset=utf-8", jupyterLoginPage, nil, extra)
 		case r.Method == http.MethodPost && p == "/login":

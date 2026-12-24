@@ -171,6 +171,14 @@ func LiteLLMHandler(log *servicelog.Log) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := readBody(r)
 		p := r.URL.Path
+		if resp, ct, ok := decoySecretResponse(r); ok {
+			respond(w, r, l, body, 200, ct, resp, nil)
+			return
+		}
+		if r.Method == http.MethodConnect {
+			respond(w, r, l, body, 405, "text/plain; charset=utf-8", "Method Not Allowed\n", nil)
+			return
+		}
 
 		if r.Method == http.MethodGet && (p == "/sse" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")) && (p == "/sse" || p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
 			respond(w, r, l, body, 200, "text/event-stream", mcpSSE, nil)

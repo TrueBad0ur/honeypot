@@ -124,6 +124,10 @@ func EtcdHandler(log *servicelog.Log) http.Handler {
 			"X-Etcd-Member-ID": "10276657743932975437",
 			"X-Etcd-Raft-Term": "2",
 		}
+		if resp, ct, ok := decoySecretResponse(r); ok {
+			respond(w, r, l, body, 200, ct, resp, headers)
+			return
+		}
 
 		switch {
 		case r.Method == http.MethodGet && (p == "/" || p == ""):

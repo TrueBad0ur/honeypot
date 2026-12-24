@@ -32,6 +32,11 @@ func AstraHandler(log *servicelog.Log) http.Handler {
 		if key := liteLLMAPIKey(r); key != "" {
 			extra["api_key"] = truncatePreview(key, 512)
 		}
+		if resp, ct, ok := astraExtraResponse(r, body); ok {
+			extra["static_route"] = "true"
+			respondExtra(w, r, l, body, 200, ct, resp, headers, extra)
+			return
+		}
 		isGet := r.Method == http.MethodGet || r.Method == http.MethodHead
 		switch {
 		case isGet && (p == "/" || p == "/login" || p == "/register" || p == "/signup" || p == "/admin" || p == "/dashboard" || p == "/chat" || p == "/playground"):

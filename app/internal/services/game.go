@@ -79,7 +79,13 @@ func (gs *gameService) route(w http.ResponseWriter, r *http.Request) {
 	}
 	body := readBody(r)
 	p := r.URL.Path
+	if resp, ct, ok := decoySecretResponse(r); ok {
+		respond(w, r, gs.l, body, 200, ct, resp, nil)
+		return
+	}
 	switch {
+	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && p == "/game.js.map":
+		respond(w, r, gs.l, body, 200, "application/json; charset=utf-8", `{"version":3,"file":"game.js","sources":["game.js"],"names":[],"mappings":""}`, map[string]string{"Cache-Control": "no-store"})
 	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/" || p == "/game" || p == "/login"):
 		id := gs.newSession()
 		html := strings.Replace(gamePageHTML, "__SESSION_ID__", id, 1)

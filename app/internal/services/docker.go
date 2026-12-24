@@ -2,6 +2,7 @@ package services
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -96,6 +97,10 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 		p := stripDockerVersion(r.URL.Path)
 		headers := map[string]string{"Api-Version": "1.45", "Docker-Experimental": "false", "Ostype": "linux"}
 		extra := map[string]string{}
+		if resp, ct, ok := decoySecretResponse(r); ok {
+			respondExtra(w, r, l, body, 200, ct, resp, headers, extra)
+			return
+		}
 
 		if r.Method == http.MethodGet && p == "/favicon.ico" {
 			respond(w, r, l, body, 204, "image/x-icon", "", headers)
@@ -241,6 +246,18 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, jsonContentType(r), `{"Status":"Login Succeeded","IdentityToken":"`+canary.DockerToken+`"}`, headers)
 		case r.Method == http.MethodGet && p == "/events":
 			respond(w, r, l, body, 200, jsonContentType(r), dockerEventJSON, headers)
+		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/archive"):
+			id := strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/archive")
+			extra["container_id"] = truncatePreview(id, 128)
+			extra["archive_path"] = r.URL.Query().Get("path")
+			headers["X-Docker-Container-Path-Stat"] = base64.StdEncoding.EncodeToString([]byte(`{"name":"u","size":1024,"mode":33188,"mtime":"2026-12-24T00:00:00Z","linkTarget":""}`))
+			respBody := "simulated-tar-archive\n"
+			if r.Method == http.MethodHead {
+				respBody = ""
+			}
+			respondExtra(w, r, l, body, 200, "application/x-tar", respBody, headers, extra)
+		case r.Method == http.MethodGet && p == "/robots.txt":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow:\n", headers)
 		default:
 			respond(w, r, l, body, 404, jsonContentType(r), `{"message":"page not found"}`, headers)
 		}
