@@ -224,6 +224,8 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			}
 			headers["Location"] = "/"
 			respondExtra(w, r, l, body, 302, "text/html; charset=utf-8", "", headers, extra)
+		case r.Method == http.MethodGet && (routePath == "/pipeline-syntax" || routePath == "/pipeline-syntax/"):
+			respond(w, r, l, body, 200, "text/html; charset=utf-8", `<html><head><title>Pipeline Syntax [Jenkins]</title></head><body><h1>Pipeline Syntax</h1><form method="post" action="/pipeline-syntax/"><textarea name="script"></textarea><button>Generate</button></form></body></html>`, headers)
 		case r.Method == http.MethodGet && (routePath == "/script" || routePath == "/script/" || routePath == "/scriptText"):
 			if routePath == "/scriptText" {
 				respond(w, r, l, body, 200, "text/plain; charset=utf-8", "", headers)

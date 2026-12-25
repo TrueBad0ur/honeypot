@@ -140,6 +140,8 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", respBody, headers)
 		case r.Method == http.MethodGet && p == "/version":
 			respond(w, r, l, body, 200, jsonContentType(r), dockerVersionJSON, headers)
+		case r.Method == http.MethodGet && p == "/openapi.json":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"openapi":"3.0.0","info":{"title":"Docker Engine API","version":"26.1.5"},"paths":{"/version":{"get":{}},"/info":{"get":{}},"/containers/json":{"get":{}},"/images/json":{"get":{}},"/auth":{"post":{}}}}`, headers)
 		case r.Method == http.MethodGet && p == "/info":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"ID":"7c3f9a21b6d4a8f3c2e1b0d9a8f7e6c2b5d4a1f8e7c6b3d5a2f9e0c1d4b7a80","Containers":1,"ContainersRunning":1,"ContainersPaused":0,"ContainersStopped":0,"Images":2,"Driver":"overlay2","MemTotal":8589934592,"NCPU":4,"KernelVersion":"6.1.0-21-amd64","OperatingSystem":"Debian GNU/Linux 12 (bookworm)","OSType":"linux","Architecture":"x86_64","Name":"kali","DockerRootDir":"/var/lib/docker","ServerVersion":"26.1.5"}`, headers)
 		case r.Method == http.MethodGet && p == "/system/df":

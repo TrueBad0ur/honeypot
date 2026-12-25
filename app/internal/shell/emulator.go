@@ -124,6 +124,45 @@ func splitArgs(s string) []string {
 	return args
 }
 
+// stripShellComment removes a shell comment starting at an unquoted '#'
+// that begins a word (start of line or after whitespace/operators), while
+// keeping '#' inside quotes and words like ${#var} or URLs intact.
+func stripShellComment(s string) string {
+	inSingle, inDouble := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			i++
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '#':
+			if i == 0 || strings.ContainsRune(" \t;&|()", rune(s[i-1])) {
+				return s[:i]
+			}
+		}
+	}
+	return s
+}
+
 func stripRedirects(seg string) (string, string, bool, bool) {
 	var b strings.Builder
 	outPath := ""
@@ -437,6 +476,7 @@ func (s *Session) emulateDepth(line string, depth int) string {
 	var out strings.Builder
 	var frames []controlFrame
 	for _, ln := range strings.Split(line, "\n") {
+		ln = stripShellComment(ln)
 		for _, part := range splitLogical(ln) {
 			rawPart := strings.TrimSpace(part.cmd)
 			if name, body, ok := parseShellFunctionDef(rawPart); ok {

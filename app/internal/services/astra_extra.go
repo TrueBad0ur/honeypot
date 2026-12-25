@@ -44,6 +44,16 @@ func astraExtraResponse(r *http.Request, body string) (string, string, bool) {
 	if isGet && p == "/src/universalTouchGamepad.js" {
 		return "export const pollGamepad = () => ({ connected: false, axes: [0, 0, 0, 0], buttons: [] });\n", "application/javascript; charset=utf-8", true
 	}
+	if isGet && p == "/ai/site-profile.json" {
+		return `{"site":"astra-gateway","name":"Astra 6.3","version":"6.3.0","auth":"disabled","endpoints":["/v1/models","/v1/chat/completions","/messages"]}`, jsonContentType(r), true
+	}
+	if isGet && p == "/ip" {
+		ip := splitAddr(r.RemoteAddr)
+		if ip == "" {
+			ip = host
+		}
+		return fmt.Sprintf(`{"ip":%q}`, ip), jsonContentType(r), true
+	}
 	if isGet && (p == "/admin/v2/clusters" || p == "/api/v2/clusters") {
 		return `{"clusters":[{"name":"prod","endpoint":"https://127.0.0.1:6443","status":"healthy","version":"v1.29.4"}],"total":1}`, jsonContentType(r), true
 	}

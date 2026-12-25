@@ -228,4 +228,66 @@ func TestLatestProbeAdaptations(t *testing.T) {
 			t.Fatalf("game %s %s = %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
 		}
 	}
+	if rec := request(t, game, "POST", "/login", "username=admin&password=admin"); rec.Code != 302 {
+		t.Fatalf("game login POST = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestExploitProbeAdaptations(t *testing.T) {
+	log, _ := testLog(t)
+	probed := withHTTPProbes(log, "game", "http", GameHandler(log))
+
+	// Struts/OGNL probe: response carries the simulated arithmetic result.
+	strutsPath := `/%24%7B%28%23a%3D%40org.apache.commons.io.IOUtils%40toString%28%40java.lang.Runtime%40getRuntime%28%29.exec%28%22expr%2045129%20%2B%2083742%22%29.getInputStream%28%29%2C%22utf-8%22%29%29.%28%40com.opensymphony.webwork.ServletActionContext%40getResponse%28%29.setHeader%28%22X-Cmd-Response%22%2C%23a%29%29%7D/`
+	rec := request(t, probed, "GET", strutsPath, "")
+	if rec.Code != 200 || rec.Header().Get("X-Cmd-Response") != "128871" {
+		t.Fatalf("struts exploit = %d hdr=%q body=%s", rec.Code, rec.Header().Get("X-Cmd-Response"), rec.Body.String())
+	}
+
+	for _, tc := range []struct {
+		method, path, body, want string
+	}{
+		{"GET", "/cgi-bin/system_log.cgi?cmd=cat%20/etc/passwd", "", "root:x:0:0"},
+		{"POST", "/goform/formSysCmd", "cmd=id", "OK"},
+		{"POST", "/boaform/adminformLogout//boaform/admin/formSysCmd", "cmd=id", "OK"},
+		{"GET", "/setup.cgi?next_file=netgear.cfg&todo=syscmd&cmd=expr+1+%2B+2&curpath=/&currentsetting.htm=1", "", "OK"},
+		{"GET", "/cgi-bin/.%2e/%2e%2e/%2e%2e/bin/sh", "", "OK"},
+		{"POST", "/mgmt/tm/util/bash", `{"command":"run util bash","utilCmdArgs":"-c id"}`, "tmutil"},
+		{"GET", "/tmui/login.jsp/..;/tmui/locallb/workspace/tmshCmd.jsp?command=run+util+bash", "", "Sign in"},
+		{"POST", "/_search?pretty", "{}", "timed_out"},
+		{"GET", "/geoserver/ows?service=WFS&request=GetPropertyValue&valueReference=exec(java.lang.Runtime.getRuntime(),%22expr%2045129%20%2B%2083742%22)", "", "128871"},
+		{"POST", "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", "<?php echo 1;?>", "PHPUnit"},
+		{"POST", "/password_change.cgi", "user=root&pam_password=x", "Password updated"},
+		{"POST", "/cgi-bin/cstecgi.cgi", "action=1", "OK"},
+		{"POST", "/HNAP1/", "<Action>login</Action>", "status"},
+		{"GET", "/remote_agent.php?action=polldata&poller_id=1", "", "result"},
+		{"GET", "/user/register?element_parents=account/mail/%23value&ajax_form=1", "", "OK"},
+		{"GET", "/public/?s=index/think/app/invokefunction&function=call_user_func_array&vars[0]=system&vars[1][]=expr+71832+%2B+48291", "", "120123"},
+		{"POST", "/functionRouter", "{}", "OK"},
+		{"POST", "/api/jobs/", "{}", "queued"},
+	} {
+		rec := request(t, probed, tc.method, tc.path, tc.body)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("exploit %s %s = %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	astra := AstraHandler(log)
+	for _, tc := range []struct{ path, want string }{
+		{"/ai/site-profile.json", "astra-gateway"},
+		{"/ip", `"ip"`},
+	} {
+		rec := request(t, astra, "GET", tc.path, "")
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("astra %s = %d %s", tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	jen := JenkinsHandler(log)
+	if rec := request(t, jen, "GET", "/pipeline-syntax/", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Pipeline Syntax") {
+		t.Fatalf("jenkins pipeline syntax = %d %s", rec.Code, rec.Body.String())
+	}
+	docker := DockerHandler(log)
+	if rec := request(t, docker, "GET", "/openapi.json", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Docker Engine API") {
+		t.Fatalf("docker openapi = %d %s", rec.Code, rec.Body.String())
+	}
 }

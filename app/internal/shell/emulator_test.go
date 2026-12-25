@@ -470,6 +470,24 @@ func TestShellBehaviorProbeSimulation(t *testing.T) {
 	}
 }
 
+func TestShellCommentsIgnored(t *testing.T) {
+	p := personas[0]
+	s := NewSession("root", p.Hostname, p)
+	if got := s.Emulate("echo RH_OUT; #"); got != "RH_OUT\n" {
+		t.Fatalf("trailing comment = %q", got)
+	}
+	if got := s.Emulate("echo 'x # y' # trailing"); got != "x # y\n" {
+		t.Fatalf("quoted hash = %q", got)
+	}
+	if got := s.Emulate("echo ${#HOME}"); strings.Contains(got, "command not found") {
+		t.Fatalf("parameter length = %q", got)
+	}
+	s.Files["/tmp/install.sh"] = "#!/usr/bin/env bash\n# banner comment\necho ready\n"
+	if got := s.Emulate("bash /tmp/install.sh"); got != "ready\n" {
+		t.Fatalf("script comments = %q", got)
+	}
+}
+
 func TestKubeconfigCanaryInShell(t *testing.T) {
 	t.Setenv("HONEYPOT_PUBLIC_HOST", "185.210.153.154")
 	p := personas[0]

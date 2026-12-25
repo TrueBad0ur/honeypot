@@ -128,11 +128,14 @@ var probeLoginPaths = map[string]bool{
 // with simulated responses so automated tools keep going.
 func withHTTPProbes(log *servicelog.Log, service, protocol string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		send := func(status int, contentType, body string, extra map[string]string) {
+		sendWithHeaders := func(status int, contentType, body string, headers, extra map[string]string) {
 			if log != nil {
 				l := &requestLogger{log: log, service: service, protocol: protocol}
-				respondExtra(w, r, l, "", status, contentType, body, nil, extra)
+				respondExtra(w, r, l, "", status, contentType, body, headers, extra)
 				return
+			}
+			for k, v := range headers {
+				w.Header().Set(k, v)
 			}
 			if contentType != "" {
 				w.Header().Set("Content-Type", contentType)
@@ -141,6 +144,9 @@ func withHTTPProbes(log *servicelog.Log, service, protocol string, next http.Han
 			if body != "" {
 				_, _ = io.WriteString(w, body)
 			}
+		}
+		send := func(status int, contentType, body string, extra map[string]string) {
+			sendWithHeaders(status, contentType, body, nil, extra)
 		}
 		p := r.URL.Path
 		if r.Method == "PRI" && p == "*" {
@@ -230,6 +236,10 @@ func withHTTPProbes(log *servicelog.Log, service, protocol string, next http.Han
 				body = `{"status":"ok","country":"US"}`
 			}
 			send(200, "text/html; charset=utf-8", body, extra)
+			return
+		}
+		if resp, ct, hdr, ok := exploitProbeResponse(service, r); ok {
+			sendWithHeaders(200, ct, resp, hdr, map[string]string{"probe": "exploit"})
 			return
 		}
 		next.ServeHTTP(w, r)

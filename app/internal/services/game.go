@@ -97,6 +97,8 @@ func (gs *gameService) route(w http.ResponseWriter, r *http.Request) {
 		html := strings.Replace(gamePageHTML, "__SESSION_ID__", id, 1)
 		headers := map[string]string{"Cache-Control": "no-store"}
 		respondExtra(w, r, gs.l, body, 200, "text/html; charset=utf-8", html, headers, map[string]string{"game_session": id})
+	case r.Method == http.MethodPost && p == "/login":
+		respondExtra(w, r, gs.l, body, 302, "text/html; charset=utf-8", "", map[string]string{"Location": "/", "Cache-Control": "no-store"}, map[string]string{"login": "attempt"})
 	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && p == "/game.js":
 		respond(w, r, gs.l, body, 200, "application/javascript; charset=utf-8", gameJS, map[string]string{"Cache-Control": "no-store"})
 	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && p == "/favicon.ico":
