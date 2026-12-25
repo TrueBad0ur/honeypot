@@ -244,6 +244,14 @@ func JupyterHandler(log *servicelog.Log) http.Handler {
 			now := time.Now().UTC().Format(time.RFC3339)
 			resp := fmt.Sprintf(`{"started":%q,"last_activity":%q,"kernels":1,"connections":2}`, now, now)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodGet && p == "/api/me":
+			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"username":"jovyan","name":"jovyan","display_name":"jovyan","email":"jovyan@ml-data-01","kind":"user","permissions":{}}`, nil, extra)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/api/kernels/") && strings.HasSuffix(p, "/channels"):
+			id := jsonSafe(strings.TrimSuffix(strings.TrimPrefix(p, "/api/kernels/"), "/channels"))
+			resp := fmt.Sprintf(`{"id":%q,"name":"python3","channels":%q,"status":"ready","protocol":"jupyter-websocket"}`, id, p)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, nil, extra)
+		case r.Method == http.MethodConnect:
+			respondExtra(w, r, l, body, 405, jsonContentType(r), `{"error":"method not allowed"}`, map[string]string{"Allow": "GET, HEAD, POST, OPTIONS"}, extra)
 		case r.Method == http.MethodGet && p == "/api/terminals":
 			now := time.Now().UTC().Format(time.RFC3339)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), fmt.Sprintf(`[{"name":"1","last_activity":%q}]`, now), nil, extra)

@@ -107,6 +107,18 @@ func (gs *gameService) route(w http.ResponseWriter, r *http.Request) {
 		id := gs.newSession()
 		resp := fmt.Sprintf(`{"session_id":%q,"game":"pong","target_score":%d,"record":true,"status":"ready"}`, id, gameTargetScore)
 		respondExtra(w, r, gs.l, body, 200, jsonContentType(r), resp, nil, map[string]string{"game_session": id})
+	case r.Method == http.MethodGet && (p == "/api" || p == "/api/"):
+		respond(w, r, gs.l, body, 200, jsonContentType(r), `{"status":"ok","service":"pong-captcha","endpoints":["/api/game/start","/api/game/partial","/api/game/record"]}`, nil)
+	case r.Method == http.MethodGet && p == "/version":
+		respond(w, r, gs.l, body, 200, jsonContentType(r), `{"version":"1.0.0","service":"pong-captcha"}`, nil)
+	case r.Method == http.MethodGet && p == "/openapi.json":
+		respond(w, r, gs.l, body, 200, jsonContentType(r), `{"openapi":"3.0.0","info":{"title":"Game Captcha","version":"1.0.0"},"paths":{"/api/game/start":{"post":{}},"/api/game/record":{"post":{}},"/console":{"get":{}}}}`, nil)
+	case r.Method == http.MethodPost && p == "/":
+		id := gs.newSession()
+		html := strings.Replace(gamePageHTML, "__SESSION_ID__", id, 1)
+		respondExtra(w, r, gs.l, body, 200, "text/html; charset=utf-8", html, map[string]string{"Cache-Control": "no-store"}, map[string]string{"game_session": id})
+	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/gameplay." || p == "/gameplay-partial." || strings.HasPrefix(p, "/rgba(") || strings.HasPrefix(p, "/You won!") || strings.HasPrefix(p, "/Access denied") || strings.HasPrefix(p, "/Recording gameplay") || strings.HasPrefix(p, "/Verified.") || strings.HasPrefix(p, "/Gameplay archived")):
+		respond(w, r, gs.l, body, 200, "text/html; charset=utf-8", gamePageHTML, nil)
 	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/console" || p == "/console/" || p == "/admin" || p == "/dashboard"):
 		if !gs.validPass(r) {
 			respond(w, r, gs.l, body, 302, "text/html; charset=utf-8", "", map[string]string{"Location": "/?gate=required"})

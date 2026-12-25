@@ -31,7 +31,7 @@ func astraExtraResponse(r *http.Request, body string) (string, string, bool) {
 	if isGet && (p == "/sse" || p == "/api/sse") {
 		return mcpSSE, "text/event-stream", true
 	}
-	if r.Method == http.MethodPost && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
+	if r.Method == http.MethodPost && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/" || p == "/messages") {
 		resp := mcpJSONRPCResponse(body, astraMCPServer)
 		if resp == "" {
 			return "", jsonContentType(r), true
@@ -40,6 +40,12 @@ func astraExtraResponse(r *http.Request, body string) (string, string, bool) {
 	}
 	if isGet && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
 		return mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, astraMCPServer), jsonContentType(r), true
+	}
+	if isGet && p == "/src/universalTouchGamepad.js" {
+		return "export const pollGamepad = () => ({ connected: false, axes: [0, 0, 0, 0], buttons: [] });\n", "application/javascript; charset=utf-8", true
+	}
+	if isGet && (p == "/admin/v2/clusters" || p == "/api/v2/clusters") {
+		return `{"clusters":[{"name":"prod","endpoint":"https://127.0.0.1:6443","status":"healthy","version":"v1.29.4"}],"total":1}`, jsonContentType(r), true
 	}
 	if isGet && (p == "/openapi.json" || p == "/api/openapi.json") {
 		return astraOpenAPI, jsonContentType(r), true

@@ -37,6 +37,11 @@ func AstraHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, body, 200, ct, resp, headers, extra)
 			return
 		}
+		if resp, ct, ok := decoySecretResponse(r); ok {
+			extra["decoy_file"] = "true"
+			respondExtra(w, r, l, body, 200, ct, resp, headers, extra)
+			return
+		}
 		isGet := r.Method == http.MethodGet || r.Method == http.MethodHead
 		switch {
 		case isGet && (p == "/" || p == "/login" || p == "/register" || p == "/signup" || p == "/admin" || p == "/dashboard" || p == "/chat" || p == "/playground"):
@@ -72,6 +77,22 @@ func AstraHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, body, 200, jsonContentType(r), `{"ok":true,"status":"signed_out"}`, headers, extra)
 		case r.Method == http.MethodPost && (p == "/api/v1/auths/add" || p == "/api/v1/auths/update/profile" || p == "/api/v1/auths/update/password" || p == "/api/v1/auths/update/timezone"):
 			respondExtra(w, r, l, body, 200, jsonContentType(r), astraAuthUserJSON(body), headers, extra)
+		case r.Method == http.MethodPost && p == "/api/v1/functions/create":
+			fnName := "sys_function"
+			if idx := strings.Index(body, `"name"`); idx >= 0 {
+				if rest := body[idx:]; strings.Count(rest, `"`) >= 4 {
+					if start := strings.Index(rest, `:"`); start >= 0 {
+						if end := strings.Index(rest[start+2:], `"`); end > 0 {
+							fnName = rest[start+2 : start+2+end]
+						}
+					}
+				}
+			}
+			resp := fmt.Sprintf(`{"id":"fn_simulated","name":%q,"status":"active","runtime":"python3.11","endpoint":"/api/v1/functions/fn_simulated/invoke"}`, fnName)
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
+		case r.Method == http.MethodPost && p == "/" && strings.Contains(body, "SOAP-ENV"):
+			soap := `<?xml version="1.0" encoding="UTF-8"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><SOAP-ENV:Fault><faultcode>SOAP-ENV:Server</faultcode><faultstring>VirtualBox web service is running in limited mode</faultstring></SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>`
+			respondExtra(w, r, l, body, 200, "text/xml; charset=utf-8", soap, headers, extra)
 		case isGet && (p == "/v1/models" || p == "/models" || p == "/api/models"):
 			respondExtra(w, r, l, body, 200, jsonContentType(r), astraModelsJSON(), headers, extra)
 		case isGet && p == "/api/tags":

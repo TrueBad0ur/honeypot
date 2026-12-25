@@ -220,6 +220,8 @@ func LiteLLMHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", liteLLMMetrics, nil)
 		case r.Method == http.MethodGet && p == "/global/spend/logs":
 			respond(w, r, l, body, 200, jsonContentType(r), `[]`, nil)
+		case r.Method == http.MethodGet && p == "/ai/site-profile.json":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"site":"litellm-proxy","name":"LiteLLM","version":"1.63.0","auth":"disabled","endpoints":["/v1/models","/v1/chat/completions","/model/info"]}`, nil)
 		case r.Method == http.MethodPost && (p == "/v1/chat/completions" || p == "/v1/completions" || p == "/v1/messages" || p == "/v1/embeddings" || p == "/api/embeddings" || p == "/v1/responses"):
 			extra := liteLLMExtract(body, r)
 			model := extra["model"]

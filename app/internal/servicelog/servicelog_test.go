@@ -1,8 +1,11 @@
 package servicelog
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -278,6 +281,85 @@ func TestWriteSeparateFilesAndQuery(t *testing.T) {
 	paged, _ := l.Query(Filter{Limit: 2, Offset: 2})
 	if len(paged) != 2 || paged[0].Time != 300 || paged[1].Time != 200 {
 		t.Fatalf("offset = %+v", paged)
+	}
+}
+
+func TestArchiveOldLogs(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	oldDay := now.AddDate(0, 0, -2).Format("2006-01-02")
+	keptDay := now.AddDate(0, 0, -3).Format("2006-01-02")
+	today := now.Format("2006-01-02")
+	oldTS := now.AddDate(0, 0, -2).Unix()
+	keptTS := now.AddDate(0, 0, -3).Unix()
+	for _, ev := range []Event{
+		{Time: oldTS, Service: "ssh", RemoteIP: "1.1.1.1", Method: "command", Path: "uname"},
+		{Time: keptTS, Service: "ssh", RemoteIP: "2.2.2.2", Method: "command", Path: "id"},
+		{Time: now.Unix(), Service: "ssh", RemoteIP: "3.3.3.3", Method: "command", Path: "hostname"},
+	} {
+		if err := l.Write(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "archive"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(dir, "archive", keptDay+".tar.gz")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.ArchiveOldLogs(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, oldDay)); !os.IsNotExist(err) {
+		t.Fatalf("old day dir still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, today, "ssh.jsonl")); err != nil {
+		t.Fatalf("today log missing: %v", err)
+	}
+	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "keep" {
+		t.Fatalf("existing archive overwritten: %q err=%v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, keptDay, "ssh.jsonl")); err != nil {
+		t.Fatalf("unarchived source day should remain: %v", err)
+	}
+	archive := filepath.Join(dir, "archive", oldDay+".tar.gz")
+	f, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	var archived string
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Name == oldDay+"/ssh.jsonl" {
+			b, err := io.ReadAll(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			archived = string(b)
+		}
+	}
+	if !strings.Contains(archived, `"path":"uname"`) {
+		t.Fatalf("archive missing old log content: %q", archived)
+	}
+	if err := l.Write(Event{Time: now.Unix(), Service: "ssh", RemoteIP: "4.4.4.4", Path: "after"}); err != nil {
+		t.Fatalf("write after archive failed: %v", err)
 	}
 }
 

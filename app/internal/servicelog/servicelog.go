@@ -1,13 +1,17 @@
 package servicelog
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
+	"compress/gzip"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -57,9 +61,10 @@ type Event struct {
 }
 
 type Log struct {
-	dir string
-	mu  sync.Mutex
-	geo *geoip.DB
+	dir       string
+	mu        sync.Mutex
+	archiveMu sync.Mutex
+	geo       *geoip.DB
 
 	statsMu    sync.Mutex
 	statsCache map[statsCacheKey]*statsCacheEntry
@@ -116,8 +121,179 @@ func ComputeFingerprint(ev Event) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// Write appends an event to its daily per-service JSONL file. Files are never
-// rotated or deleted so no collected data is lost.
+// ArchiveOldLogs compresses completed UTC day directories into
+// <logs>/archive/<date>.tar.gz, then removes the unpacked day directory.
+// Existing archives are never overwritten. The current day and the files/
+// directory are left untouched.
+func (l *Log) ArchiveOldLogs() error {
+	l.archiveMu.Lock()
+	defer l.archiveMu.Unlock()
+
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	today := time.Now().UTC().Format("2006-01-02")
+	archiveDir := filepath.Join(l.dir, "archive")
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || !isDateName(name) || name >= today {
+			continue
+		}
+		final := filepath.Join(archiveDir, name+".tar.gz")
+		if _, err := os.Lstat(final); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(archiveDir, 0o700); err != nil {
+			return err
+		}
+		src := filepath.Join(l.dir, name)
+		staged := filepath.Join(l.dir, "."+name+".archiving")
+		if _, err := os.Lstat(staged); err == nil {
+			continue
+		}
+		l.mu.Lock()
+		err := os.Rename(src, staged)
+		l.mu.Unlock()
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if err := writeDayArchive(final, staged, name); err != nil {
+			l.mu.Lock()
+			if _, statErr := os.Lstat(src); os.IsNotExist(statErr) {
+				_ = os.Rename(staged, src)
+			}
+			l.mu.Unlock()
+			return err
+		}
+		if err := os.RemoveAll(staged); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeDayArchive(final, staged, day string) error {
+	archiveDir := filepath.Dir(final)
+	tmp, err := os.CreateTemp(archiveDir, ".archive-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		_ = tmp.Close()
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	gz, err := gzip.NewWriterLevel(tmp, gzip.BestCompression)
+	if err != nil {
+		return err
+	}
+	tw := tar.NewWriter(gz)
+	walkErr := filepath.WalkDir(staged, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(staged, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		name := filepath.ToSlash(filepath.Join(day, rel))
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		hdr, err := tar.FileInfoHeader(info, "")
+		if err != nil {
+			return err
+		}
+		hdr.Name = name
+		if d.IsDir() {
+			hdr.Name += "/"
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if d.IsDir() || !info.Mode().IsRegular() {
+			return nil
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(tw, f)
+		closeErr := f.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	})
+	if walkErr != nil {
+		return walkErr
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Link(tmpPath, final); err != nil {
+		if os.IsExist(err) {
+			return nil
+		}
+		return err
+	}
+	_ = os.Remove(tmpPath)
+	cleanup = false
+	return nil
+}
+
+// ArchiveLoop archives completed log days immediately and then on every tick
+// until ctx is cancelled.
+func (l *Log) ArchiveLoop(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = time.Hour
+	}
+	run := func() {
+		if err := l.ArchiveOldLogs(); err != nil {
+			log.Printf("Log archive error: %v", err)
+		}
+	}
+	run()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
+}
+
+// Write appends an event to its daily per-service JSONL file. Completed days
+// are archived to logs/archive/<date>.tar.gz by ArchiveLoop.
 func (l *Log) Write(ev Event) error {
 	if ev.Service == "" {
 		return fmt.Errorf("empty service")

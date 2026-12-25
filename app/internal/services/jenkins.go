@@ -192,6 +192,11 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 				respondExtra(w, r, l, body, 200, "text/plain; charset=utf-8", content, headers, extra)
 				return
 			}
+			if content, ct, ok := decoyFileResponse(decodedPath, canary.RequestHost(r)); ok {
+				extra["config_file"] = "true"
+				respondExtra(w, r, l, body, 200, ct, content, headers, extra)
+				return
+			}
 		}
 
 		switch {
@@ -219,13 +224,13 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			}
 			headers["Location"] = "/"
 			respondExtra(w, r, l, body, 302, "text/html; charset=utf-8", "", headers, extra)
-		case r.Method == http.MethodGet && (routePath == "/script" || routePath == "/scriptText"):
+		case r.Method == http.MethodGet && (routePath == "/script" || routePath == "/script/" || routePath == "/scriptText"):
 			if routePath == "/scriptText" {
 				respond(w, r, l, body, 200, "text/plain; charset=utf-8", "", headers)
 				return
 			}
 			respond(w, r, l, body, 200, "text/html; charset=utf-8", jenkinsConsolePage, headers)
-		case r.Method == http.MethodPost && (routePath == "/scriptText" || routePath == "/script"):
+		case r.Method == http.MethodPost && (routePath == "/scriptText" || routePath == "/script" || routePath == "/script/"):
 			if isForm {
 				if s := jenkinsFormValue(body, "script"); s != "" {
 					logBody = s
@@ -239,6 +244,19 @@ func JenkinsHandler(log *servicelog.Log) http.Handler {
 			}
 			resp := `<div class="console-output">Result: true</div>` + "\n<!-- script length: " + fmt.Sprint(len(logBody)) + " -->"
 			respondExtra(w, r, l, logBody, 200, "text/html; charset=utf-8", resp, headers, extra)
+		case r.Method == http.MethodGet && routePath == "/jnlpJars/jenkins-cli.jar":
+			headers["Content-Disposition"] = `attachment; filename="jenkins-cli.jar"`
+			respond(w, r, l, body, 200, "application/java-archive", "PK\x03\x04\x14\x00\x00\x00\x00\x00simulated-jenkins-cli-jar", headers)
+		case r.Method == http.MethodGet && routePath == "/manager/html":
+			respond(w, r, l, body, 200, "text/html; charset=utf-8", probeLoginHTML, headers)
+		case r.Method == http.MethodGet && (routePath == "/json" || routePath == "/json/"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"mode":"NORMAL","nodeName":"","jobs":[{"name":"prod-deploy","url":"http://127.0.0.1:8080/job/prod-deploy/","color":"blue"}],"buildQueue":[],"version":"2.492.1"}`, headers)
+		case r.Method == http.MethodGet && routePath == "/api/v1/ping":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"ok","service":"jenkins","version":"2.492.1"}`, headers)
+		case r.Method == http.MethodGet && routePath == "/api/settings":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"auth_required":false,"username":"admin","csrf_enabled":true,"version":"2.492.1"}`, headers)
+		case r.Method == http.MethodGet && routePath == "/zc":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"ok","version":"2.492.1","nodeName":""}`, headers)
 		case r.Method == http.MethodGet && routePath == "/crumbIssuer/api/json":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"crumb":"a1b2c3d4e5f6","crumbRequestField":"Jenkins-Crumb"}`, headers)
 		case r.Method == http.MethodGet && (routePath == "/api/json" || routePath == "/api" || routePath == "/api/"):

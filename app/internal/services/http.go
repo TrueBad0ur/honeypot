@@ -89,7 +89,40 @@ export default viteConfig;
 `
 	viteIDStub = `export default { env: { VITE_API_KEY: "sk-simulated-vite-api-key", VITE_ADMIN_TOKEN: "simulated-vite-admin-token" }, version: "5.4.11" };
 `
+	vitePackageJSON    = `{"name":"vite","version":"5.4.11","description":"Native-ESM powered web dev build tool","type":"module","bin":{"vite":"bin/vite.js"},"engines":{"node":"^18.0.0 || >=20.0.0"},"dependencies":{"esbuild":"^0.21.3","postcss":"^8.4.38","rollup":"^4.18.0"}}`
+	probeLoginHTML     = `<!DOCTYPE html><html><head><title>Sign in</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><h1>Sign in</h1><form method="post" action="/login"><input name="username" placeholder="username"><input name="password" type="password" placeholder="password"><button type="submit">Log in</button></form><p>Internal administration console</p></body></html>`
+	probeGeoServerHTML = `<!DOCTYPE html><html><head><title>GeoServer: Welcome</title></head><body><h1>Welcome to GeoServer</h1><p>GeoServer 2.25.2</p><form method="post" action="/geoserver/j_spring_security_check"><input name="username"><input name="password" type="password"><button>Login</button></form></body></html>`
+	probeSitemapXML    = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>/</loc></url><url><loc>/login</loc></url><url><loc>/api</loc></url></urlset>`
+	probeSecurityTxt   = "Contact: mailto:security@localhost\nExpires: 2027-12-31T23:59:59.000Z\nPreferred-Languages: en\nCanonical: https://localhost/.well-known/security.txt\n"
+	probeLLMSTxt       = "# Internal services\n\n- /api\n- /login\n- /mcp\n- /openapi.json\n"
+	probeAutodiscover  = `<?xml version="1.0" encoding="utf-8"?><Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006"><Response><Error Time="2026-12-25T00:00:00Z" Id="1"><ErrorCode>600</ErrorCode><Message>Invalid Request</Message><DebugData>Authentication required</DebugData></Error></Response></Autodiscover>`
+	probeEWSWSDL       = `<?xml version="1.0" encoding="utf-8"?><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:tns="http://schemas.microsoft.com/exchange/services/2006/messages" targetNamespace="http://schemas.microsoft.com/exchange/services/2006/messages"><wsdl:service name="ExchangeServices"><wsdl:port name="ExchangeServicePort" binding="tns:ExchangeServiceBinding"><soap:address xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" location="https://localhost/EWS/Exchange.asmx"/></wsdl:port></wsdl:service></wsdl:definitions>`
+	probeWordpressJSON = `{"name":"Internal Portal","description":"Internal web portal","url":"http://%s/","home":"http://%s/","namespaces":["wp/v2","oembed/1.0"],"authentication":{},"routes":{"/wp/v2":{"namespace":"wp/v2","methods":["GET"]}}}`
+	probeLicenseTxt    = "Internal platform distribution\nCopyright (c) 2026. All rights reserved.\nRedistribution or external disclosure is prohibited.\n"
 )
+
+var probeLoginPaths = map[string]bool{
+	"/+CSCOE+/logon.html":          true,
+	"/weblogin.cgi":                true,
+	"/sitecore/login":              true,
+	"/cgi-bin/home.tcl":            true,
+	"/phpmyadmin/":                 true,
+	"/login.html":                  true,
+	"/login.htm":                   true,
+	"/login.jsp":                   true,
+	"/cgi-bin/login.cgi":           true,
+	"/admin/login.asp":             true,
+	"/admin/index.html":            true,
+	"/index.html":                  true,
+	"/doc/index.html":              true,
+	"/remote/login":                true,
+	"/remote/logincheck":           true,
+	"/manage/account/login":        true,
+	"/web/":                        true,
+	"/webpages/login.html":         true,
+	"/console/login/LoginForm.jsp": true,
+	"/boaform/adminformLogout//boaform/admin/login.asp": true,
+}
 
 // withHTTPProbes answers common scanner probes (PRI *, Vite dev-server paths)
 // with simulated responses so automated tools keep going.
@@ -122,6 +155,9 @@ func withHTTPProbes(log *servicelog.Log, service, protocol string, next http.Han
 			case p == "/@vite/env":
 				send(200, "application/javascript; charset=utf-8", viteIDStub, map[string]string{"vite_probe": "true"})
 				return
+			case p == "/node_modules/vite/package.json":
+				send(200, "application/json; charset=utf-8", vitePackageJSON, map[string]string{"vite_probe": "true"})
+				return
 			case strings.HasPrefix(p, "/@id/"):
 				send(200, "application/javascript; charset=utf-8", viteIDStub, map[string]string{"vite_probe": "true"})
 				return
@@ -131,6 +167,70 @@ func withHTTPProbes(log *servicelog.Log, service, protocol string, next http.Han
 				send(200, "text/plain; charset=utf-8", mcpSimulatedFile(clean), map[string]string{"vite_probe": "true", "file": truncatePreview(clean, 512)})
 				return
 			}
+			switch {
+			case p == "/sitemap.xml":
+				send(200, "application/xml; charset=utf-8", probeSitemapXML, map[string]string{"probe": "sitemap"})
+				return
+			case p == "/.well-known/security.txt":
+				send(200, "text/plain; charset=utf-8", probeSecurityTxt, map[string]string{"probe": "security.txt"})
+				return
+			case p == "/llms.txt":
+				send(200, "text/plain; charset=utf-8", probeLLMSTxt, map[string]string{"probe": "llms.txt"})
+				return
+			case p == "/autodiscover/autodiscover.xml":
+				send(200, "text/xml; charset=utf-8", probeAutodiscover, map[string]string{"probe": "autodiscover"})
+				return
+			case p == "/ews/exchange.asmx":
+				send(200, "text/xml; charset=utf-8", probeEWSWSDL, map[string]string{"probe": "ews"})
+				return
+			case p == "/geoserver" || p == "/geoserver/" || p == "/geoserver/web/" || p == "/geoserver/index.html" || strings.HasPrefix(p, "/geoserver/web/"):
+				send(200, "text/html; charset=utf-8", probeGeoServerHTML, map[string]string{"probe": "geoserver"})
+				return
+			case p == "/wp-json" || p == "/wp-json/":
+				host := r.Host
+				if host == "" {
+					host = "127.0.0.1"
+				}
+				send(200, "application/json; charset=utf-8", fmt.Sprintf(probeWordpressJSON, host, host), map[string]string{"probe": "wp-json"})
+				return
+			case p == "/license.txt":
+				send(200, "text/plain; charset=utf-8", probeLicenseTxt, map[string]string{"probe": "license"})
+				return
+			case p == "/site.zip":
+				send(200, "application/zip", "PK\x05\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00", map[string]string{"probe": "site.zip"})
+				return
+			case p == "/admin/v2/clusters":
+				send(200, "application/json; charset=utf-8", `{"clusters":[{"name":"prod","endpoint":"https://127.0.0.1:6443","status":"healthy","version":"v1.29.4"}],"total":1}`, map[string]string{"probe": "clusters"})
+				return
+			case p == "/swagger.json":
+				send(200, "application/json; charset=utf-8", `{"swagger":"2.0","info":{"title":"Internal API","version":"1.0.0"},"basePath":"/","paths":{"/health":{"get":{}},"/api":{"get":{}}}}`, map[string]string{"probe": "swagger"})
+				return
+			case p == "/sellers.json":
+				send(200, "application/json; charset=utf-8", `{"sellers":[],"version":"1.0"}`, map[string]string{"probe": "sellers"})
+				return
+			case strings.HasPrefix(p, "/cgi-bin/luci/"):
+				send(200, "application/json; charset=utf-8", `{"status":"ok","country":"US"}`, map[string]string{"probe": "luci"})
+				return
+			case probeLoginPaths[p]:
+				send(200, "text/html; charset=utf-8", probeLoginHTML, map[string]string{"probe": "login-page"})
+				return
+			case strings.HasPrefix(p, "/(X(A))/"):
+				send(200, "text/html; charset=utf-8", "<!DOCTYPE html><html><head><title>OK</title></head><body>OK</body></html>", map[string]string{"probe": "cve-2026-142748"})
+				return
+			case p == "/nice ports,/Trinity.txt.bak":
+				send(200, "text/plain; charset=utf-8", "Niagara Framework\n", map[string]string{"probe": "niagara"})
+				return
+			}
+		}
+		if r.Method == http.MethodPost && (p == "/GponForm/diag_Form" || strings.HasPrefix(p, "/cgi-bin/luci/")) {
+			extra := map[string]string{"probe": "gpon"}
+			body := "XWebPageName=diag&diag_action=ping&wan_conlist=0&result=ok\n"
+			if strings.HasPrefix(p, "/cgi-bin/luci/") {
+				extra = map[string]string{"probe": "luci"}
+				body = `{"status":"ok","country":"US"}`
+			}
+			send(200, "text/html; charset=utf-8", body, extra)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -35,6 +35,10 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 		kubeStatus := func(code int, reason, message string) string {
 			return fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":%q,"reason":%q,"code":%d}`, message, reason, code)
 		}
+		if resp, ct, ok := decoySecretResponse(r); ok {
+			respond(w, r, l, body, 200, ct, resp, nil)
+			return
+		}
 		if r.Method == http.MethodGet && (p == "/sse" || strings.Contains(r.Header.Get("Accept"), "text/event-stream")) && (p == "/sse" || p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/") {
 			respond(w, r, l, body, 200, "text/event-stream", mcpSSE, nil)
 			return
@@ -62,6 +66,12 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 204, "image/x-icon", "", nil)
 		case r.Method == http.MethodGet && p == "/robots.txt":
 			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow: /api\n", nil)
+		case r.Method == http.MethodGet && (p == "/login" || p == "/login/"):
+			respond(w, r, l, body, 200, "text/html; charset=utf-8", `<!DOCTYPE html><html><head><title>Kubernetes Dashboard</title></head><body><h1>Kubernetes Dashboard</h1><form method="post" action="/api/v1/namespaces"><input name="token" type="password" placeholder="Bearer token"><button type="submit">Sign in</button></form><p>Authorization: anonymous enabled</p></body></html>`, nil)
+		case r.Method == http.MethodGet && (p == "/apis/rbac.authorization.k8s.io/v1/roles" || strings.HasSuffix(p, "/roles")):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"kind":"RoleList","apiVersion":"rbac.authorization.k8s.io/v1","metadata":{"resourceVersion":"12345"},"items":[{"metadata":{"name":"secret-reader","namespace":"prod"},"rules":[{"apiGroups":[""],"resources":["secrets"],"verbs":["get","list","watch"]}]}]}`, nil)
+		case r.Method == http.MethodGet && (p == "/apis/rbac.authorization.k8s.io/v1/rolebindings" || strings.HasSuffix(p, "/rolebindings")):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"kind":"RoleBindingList","apiVersion":"rbac.authorization.k8s.io/v1","metadata":{"resourceVersion":"12345"},"items":[{"metadata":{"name":"secret-reader-binding","namespace":"prod"},"roleRef":{"kind":"Role","name":"secret-reader","apiGroup":"rbac.authorization.k8s.io"}}]}`, nil)
 		case r.Method == http.MethodGet && p == "/.well-known/openid-configuration":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"issuer":"https://kubernetes.default.svc","jwks_uri":"https://kubernetes.default.svc/openid/v1/jwks","response_types_supported":["id_token"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"]}`, nil)
 		case r.Method == http.MethodGet && (p == "/apis/rbac.authorization.k8s.io" || p == "/apis/rbac.authorization.k8s.io/"):

@@ -34,17 +34,26 @@ func decoySecretResponse(r *http.Request) (string, string, bool) {
 			decoded = u
 		}
 	}
-	low := strings.ToLower(decoded)
-	if strings.HasPrefix(low, "/api/contents") {
+	if strings.HasPrefix(strings.ToLower(decoded), "/api/contents") {
 		return "", "", false
 	}
+	return decoyFileResponse(decoded, canary.RequestHost(r))
+}
+
+func decoyFileResponse(decoded, host string) (string, string, bool) {
+	low := strings.ToLower(decoded)
 	base := strings.ToLower(path.Base(low))
-	host := canary.RequestHost(r)
 	if strings.Contains(low, "etc/passwd") {
 		return "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\napp:x:1000:1000:App:/opt/app:/bin/bash\n", "text/plain; charset=utf-8", true
 	}
 	if strings.Contains(low, "/.aws/") && base == "credentials" {
 		return "[default]\naws_access_key_id = AKIASIMULATEDKEY\naws_secret_access_key = simulated-secret-key\nregion = us-east-1\n", "text/plain; charset=utf-8", true
+	}
+	if strings.Contains(low, ".claude") && base == ".credentials.json" {
+		return `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-simulated-7f3a9c2e","refreshToken":"sk-ant-ort01-simulated-9f8e7d6c","expiresAt":1799000000000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}`, "application/json", true
+	}
+	if strings.Contains(low, ".codex") && base == "auth.json" {
+		return `{"OPENAI_API_KEY":"sk-simulated-openai-prod-1234567890","tokens":{"id_token":"eyJhbGciOiJSUzI1NiJ9.simulated.codex","access_token":"eyJhbGciOiJSUzI1NiJ9.simulated.access","refresh_token":"rt_simulated_codex_7f3a9c2e","account_id":"acct_simulated"},"last_refresh":"2026-12-20T10:00:00Z"}`, "application/json", true
 	}
 	if strings.HasSuffix(low, "/.git/config") {
 		return "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = http://admin:admin-simulated-token@" + host + ":8080/devops/prod-deploy.git\n", "text/plain; charset=utf-8", true
@@ -57,11 +66,11 @@ func decoySecretResponse(r *http.Request) (string, string, bool) {
 		return fmt.Sprintf("<html><head><title>phpinfo()</title></head><body><h1>PHP Version 8.2.18</h1><table><tr><td>ASTRA_API_KEY</td><td>sk-astra-simulated-7f3a9c2e</td></tr><tr><td>DOCKER_TOKEN</td><td>%s</td></tr><tr><td>DB_PASSWORD</td><td>simulated-secret</td></tr></table></body></html>", canary.DockerToken), "text/html; charset=utf-8", true
 	case "config.php", "wp-config.php", "wp-config.php.bak", "wp-config.php.save", "wp-config.php.old", "database.php", "config.php.old":
 		return decoyPHP(), "text/plain; charset=utf-8", true
-	case "config.json", "appsettings.json", "env.json", "credentials.json", "service_account.json", "client_secret.json", "gcpkey.json", "google_credentials.json", "application_default_credentials.json", "vertex-sa.json", "config/key.json", "k8s/secret.yaml", "terraform.tfstate":
+	case "config.json", "appsettings.json", "env.json", "credentials.json", "secrets.json", "service_account.json", "client_secret.json", "gcpkey.json", "google_credentials.json", "application_default_credentials.json", "vertex-sa.json", "config/key.json", "k8s/secret.yaml", "terraform.tfstate":
 		if base == "service_account.json" || base == "client_secret.json" || base == "gcpkey.json" || base == "google_credentials.json" || base == "application_default_credentials.json" || base == "vertex-sa.json" {
-			return fmt.Sprintf(`{"type":"service_account","project_id":"prod","private_key_id":"simulated","client_email":"deploy@prod.iam.gserviceaccount.com","token":%q,"api_key":"sk-astra-simulated-7f3a9c2e"}`, canary.KubernetesToken), jsonContentType(r), true
+			return fmt.Sprintf(`{"type":"service_account","project_id":"prod","private_key_id":"simulated","client_email":"deploy@prod.iam.gserviceaccount.com","token":%q,"api_key":"sk-astra-simulated-7f3a9c2e"}`, canary.KubernetesToken), "application/json", true
 		}
-		return decoySecretJSON(), jsonContentType(r), true
+		return decoySecretJSON(), "application/json", true
 	case "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml":
 		return "services:\n  astra:\n    image: astra/gateway:6.3\n    environment:\n      ASTRA_API_KEY: sk-astra-simulated-7f3a9c2e\n      DOCKER_TOKEN: " + canary.DockerToken + "\n      ETCD_TOKEN: " + canary.EtcdToken + "\n", "text/plain; charset=utf-8", true
 	case "backup.sql", "dump.sql", "database.sql":
