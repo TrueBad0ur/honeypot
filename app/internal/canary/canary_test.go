@@ -12,7 +12,7 @@ func TestMatchPlainAndBase64Tokens(t *testing.T) {
 	if hits := Match("Authorization: Bearer " + KubernetesToken); len(hits) == 0 || hits[0].ID != "k8s-kubeconfig-admin" {
 		t.Fatalf("plain match = %+v", hits)
 	}
-	encoded := base64.StdEncoding.EncodeToString([]byte("123456789:AAH_simulated_bot_token_7f3a9c2e"))
+	encoded := base64.StdEncoding.EncodeToString([]byte("7841296352:AAHkQ9xR2mP7vT4wY1zB8cD3fG6hJ0kL5nM9pQ2"))
 	if hits := Match("token=" + encoded); len(hits) == 0 || hits[0].ID != "telegram-bot-token" {
 		t.Fatalf("base64 match = %+v", hits)
 	}
@@ -49,13 +49,13 @@ func TestDockerEtcdConfigsAndTokens(t *testing.T) {
 	if !strings.Contains(dc, `"185.210.153.154:2375"`) || !strings.Contains(dc, auth) {
 		t.Fatalf("docker config = %s", dc)
 	}
-	if nc := Netrc("185.210.153.154"); !strings.Contains(nc, "machine 185.210.153.154") || !strings.Contains(nc, "admin-simulated-token") || !strings.Contains(nc, EtcdToken) {
+	if nc := Netrc("185.210.153.154"); !strings.Contains(nc, "machine 185.210.153.154") || !strings.Contains(nc, "a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3") || !strings.Contains(nc, EtcdToken) {
 		t.Fatalf("netrc = %s", nc)
 	}
-	if gc := GitCredentials("185.210.153.154"); gc != "http://admin:admin-simulated-token@185.210.153.154:8080/\n" {
+	if gc := GitCredentials("185.210.153.154"); gc != "http://admin:a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3@185.210.153.154:8080/\n" {
 		t.Fatalf("git credentials = %q", gc)
 	}
-	if lc := LiteLLMConfig("185.210.153.154"); !strings.Contains(lc, "http://185.210.153.154:4000/v1") || !strings.Contains(lc, "sk-simulated-master-key-7f3a9c2e") {
+	if lc := LiteLLMConfig("185.210.153.154"); !strings.Contains(lc, "http://185.210.153.154:4000/v1") || !strings.Contains(lc, "sk-litellm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c") {
 		t.Fatalf("litellm config = %s", lc)
 	}
 	if ec := EtcdConfig("185.210.153.154"); !strings.Contains(ec, "ETCDCTL_ENDPOINTS=http://185.210.153.154:2379") || !strings.Contains(ec, "root:"+EtcdToken) {

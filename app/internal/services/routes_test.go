@@ -46,12 +46,12 @@ func TestBotProbeRoutes(t *testing.T) {
 		t.Fatalf("jupyter MCP initialize = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = request(t, jup, "POST", "/api/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"jupyter_list_files"}}`)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Simulated Jupyter MCP tool jupyter_list_files") ||
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Jupyter MCP tool jupyter_list_files") ||
 		!strings.Contains(rec.Body.String(), "cloud-credentials.json") {
 		t.Fatalf("jupyter MCP call = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = request(t, jup, "POST", "/mcp", `{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"file:///etc/shadow"}}`)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "root:$6$simulatedSalt") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "root:$6$9f4c2a7e1b6d4a8f") {
 		t.Fatalf("jupyter MCP resource read = %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -146,9 +146,9 @@ func TestJenkinsAndKubernetesAdaptations(t *testing.T) {
 		{"/api/.env.local", "JENKINS_ADMIN_TOKEN="},
 		{"/compose/.env", "OPENAI_API_KEY="},
 		{"/database.yml", "adapter: postgresql"},
-		{"/app.json", "admin-simulated-token"},
+		{"/app.json", "a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3"},
 		{"/.env_production", "JENKINS_ADMIN_TOKEN="},
-		{"/.git/config", "admin-simulated-token"},
+		{"/.git/config", "a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3"},
 		{"/.git/refs/heads/main", "a1b2c3d4e5f6"},
 		{"/.git/refs/heads/master", "a1b2c3d4e5f6"},
 		{"/.git/logs/HEAD", "clone:"},
@@ -156,8 +156,8 @@ func TestJenkinsAndKubernetesAdaptations(t *testing.T) {
 		{"/.git/info/packs", "pack-"},
 		{"/.git/objects/pack/", "PACK"},
 		{"/.git/packed-refs", "refs/heads/main"},
-		{"/git-credentials", "admin-simulated-token"},
-		{"/.aws/credentials", "AKIASIMULATEDKEY"},
+		{"/git-credentials", "a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3"},
+		{"/.aws/credentials", "AKIA7F3A9C2E1B6D4A8F"},
 		{"/.aws/config", "region = us-east-1"},
 		{"/config/secrets.yml", "litellm_master_key"},
 		{"/config/database.php", "DB_PASSWORD"},
@@ -169,7 +169,7 @@ func TestJenkinsAndKubernetesAdaptations(t *testing.T) {
 		{"/api/auth/status", `"authenticated":false`},
 		{"/api/login/v1/models", "gpt-4o"},
 		{"/.git/HEAD", "ref: refs/heads/main"},
-		{"/.git-credentials", "admin-simulated-token"},
+		{"/.git-credentials", "a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3"},
 		{"/..%2F..%2F..%2Fetc%2Fpasswd", "root:x:0:0:root:/root:/bin/bash"},
 		{"/actuator/health", `"status":"UP"`},
 		{"/mcp", "jenkins-controller"},

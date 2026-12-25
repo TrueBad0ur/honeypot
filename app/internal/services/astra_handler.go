@@ -88,7 +88,7 @@ func AstraHandler(log *servicelog.Log) http.Handler {
 					}
 				}
 			}
-			resp := fmt.Sprintf(`{"id":"fn_simulated","name":%q,"status":"active","runtime":"python3.11","endpoint":"/api/v1/functions/fn_simulated/invoke"}`, fnName)
+			resp := fmt.Sprintf(`{"id":"fn_7f3a9c2e1b6d4a8f","name":%q,"status":"active","runtime":"python3.11","endpoint":"/api/v1/functions/fn_7f3a9c2e1b6d4a8f/invoke"}`, fnName)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
 		case r.Method == http.MethodPost && p == "/" && strings.Contains(body, "SOAP-ENV"):
 			soap := `<?xml version="1.0" encoding="UTF-8"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body><SOAP-ENV:Fault><faultcode>SOAP-ENV:Server</faultcode><faultstring>VirtualBox web service is running in limited mode</faultstring></SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>`

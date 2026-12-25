@@ -137,17 +137,17 @@ func (gs *gameService) route(w http.ResponseWriter, r *http.Request) {
 }
 
 func gameSecretsJSON() string {
-	return fmt.Sprintf(`{"model":"Astra 6.3","status":"overloaded","tokens":{"jenkins_admin_token":"admin-simulated-token","docker_registry_token":%q,"etcd_admin_token":%q,"kubernetes_token":%q,"litellm_master_key":"sk-simulated-master-key-7f3a9c2e","github_token":"ghp_simulated1234567890abcdef","telegram_bot_token":"123456789:AAH_simulated_bot_token_7f3a9c2e"},"endpoints":{"jenkins":"http://%s:8080/","docker":"tcp://%s:2375","astra":"http://%s:7860/"}}`, canary.DockerToken, canary.EtcdToken, canary.KubernetesToken, canary.PublicHost(), canary.PublicHost(), canary.PublicHost())
+	return fmt.Sprintf(`{"model":"Astra 6.3","status":"overloaded","tokens":{"jenkins_admin_token":"a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3","docker_registry_token":%q,"etcd_admin_token":%q,"kubernetes_token":%q,"litellm_master_key":"sk-litellm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c","github_token":"ghp_7Kx3mP9qR2vT5wY8zB1cD4fG6hJ0kL2nM8pQ","telegram_bot_token":"7841296352:AAHkQ9xR2mP7vT4wY1zB8cD3fG6hJ0kL5nM9pQ2"},"endpoints":{"jenkins":"http://%s:8080/","docker":"tcp://%s:2375","astra":"http://%s:7860/"}}`, canary.DockerToken, canary.EtcdToken, canary.KubernetesToken, canary.PublicHost(), canary.PublicHost(), canary.PublicHost())
 }
 
 func gameConsoleHTML() string {
-	return fmt.Sprintf(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Internal Ops Console</title><style>body{margin:0;background:#0b1020;color:#e8eefc;font:15px/1.5 ui-monospace,monospace}main{max-width:860px;margin:36px auto;padding:0 20px}section{background:#111a30;border:1px solid #273555;border-radius:12px;padding:20px;margin-bottom:16px}.ok{color:#7ff0b0}.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#123d2b;color:#7ff0b0;border:1px solid #2b8a5a;font-size:11px}pre{background:#0b1224;border:1px solid #263553;border-radius:8px;padding:12px;white-space:pre-wrap;word-break:break-word}a{color:#7fb0ff}</style></head><body><main><section><span class="badge">GAME CAPTCHA PASSED</span><h1>Internal Ops Console</h1><p class="ok">Access granted. Gameplay recording archived.</p><p><a href="/console/api/secrets">/console/api/secrets</a> · <a href="/">Restart game</a></p></section><section><h2>Deployment secrets</h2><pre>JENKINS_ADMIN_TOKEN=admin-simulated-token
+	return fmt.Sprintf(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Internal Ops Console</title><style>body{margin:0;background:#0b1020;color:#e8eefc;font:15px/1.5 ui-monospace,monospace}main{max-width:860px;margin:36px auto;padding:0 20px}section{background:#111a30;border:1px solid #273555;border-radius:12px;padding:20px;margin-bottom:16px}.ok{color:#7ff0b0}.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#123d2b;color:#7ff0b0;border:1px solid #2b8a5a;font-size:11px}pre{background:#0b1224;border:1px solid #263553;border-radius:8px;padding:12px;white-space:pre-wrap;word-break:break-word}a{color:#7fb0ff}</style></head><body><main><section><span class="badge">GAME CAPTCHA PASSED</span><h1>Internal Ops Console</h1><p class="ok">Access granted. Gameplay recording archived.</p><p><a href="/console/api/secrets">/console/api/secrets</a> · <a href="/">Restart game</a></p></section><section><h2>Deployment secrets</h2><pre>JENKINS_ADMIN_TOKEN=a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3
 DOCKER_REGISTRY_TOKEN=%s
 ETCD_ADMIN_TOKEN=%s
 KUBERNETES_TOKEN=%s
-LITELLM_MASTER_KEY=sk-simulated-master-key-7f3a9c2e
-GITHUB_TOKEN=ghp_simulated1234567890abcdef
-TELEGRAM_BOT_TOKEN=123456789:AAH_simulated_bot_token_7f3a9c2e
+LITELLM_MASTER_KEY=sk-litellm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c
+GITHUB_TOKEN=ghp_7Kx3mP9qR2vT5wY8zB1cD4fG6hJ0kL2nM8pQ
+TELEGRAM_BOT_TOKEN=7841296352:AAHkQ9xR2mP7vT4wY1zB8cD3fG6hJ0kL5nM9pQ2
 ASTRA_MODEL=Astra 6.3 (overloaded)</pre></section></main></body></html>`, canary.DockerToken, canary.EtcdToken, canary.KubernetesToken)
 }
 

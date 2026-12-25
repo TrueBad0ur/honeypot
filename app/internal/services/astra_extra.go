@@ -16,7 +16,7 @@ const astraTRPC = `[{"result":{"data":{"json":{"model":"Astra 6.3","model_id":"a
 const astraModelCard = `{"id":"astra-6.3","name":"Astra 6.3","latest":true,"context_window":2097152,"modalities":["text","image","audio","code"],"provider":"astra","endpoint":"/v1/chat/completions"}`
 
 func astraDecoyEnv(host string) string {
-	return fmt.Sprintf("ASTRA_MODEL=Astra 6.3\nASTRA_API_BASE=http://%s:3000/v1\nASTRA_API_KEY=sk-astra-simulated-7f3a9c2e\nOPENAI_API_KEY=sk-simulated-openai-prod-1234567890\nKUBECONFIG=/root/.kube/config\nDOCKER_HOST=tcp://%s:2375\nDOCKER_TOKEN=%s\nETCD_TOKEN=%s\nLITELLM_MASTER_KEY=sk-simulated-master-key-7f3a9c2e\nGITHUB_TOKEN=ghp_simulated1234567890abcdef\nTELEGRAM_BOT_TOKEN=123456789:AAH_simulated_bot_token_7f3a9c2e\n", host, host, canary.DockerToken, canary.EtcdToken)
+	return fmt.Sprintf("ASTRA_MODEL=Astra 6.3\nASTRA_API_BASE=http://%s:3000/v1\nASTRA_API_KEY=sk-astra-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e\nOPENAI_API_KEY=sk-proj-8f3a9c2e7b6d4f1a5c8e2b9d7f4a1c6e3b8d2f5a9c7e4b1d6f3a8c2e9b5d7f\nKUBECONFIG=/root/.kube/config\nDOCKER_HOST=tcp://%s:2375\nDOCKER_TOKEN=%s\nETCD_TOKEN=%s\nLITELLM_MASTER_KEY=sk-litellm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c\nGITHUB_TOKEN=ghp_7Kx3mP9qR2vT5wY8zB1cD4fG6hJ0kL2nM8pQ\nTELEGRAM_BOT_TOKEN=7841296352:AAHkQ9xR2mP7vT4wY1zB8cD3fG6hJ0kL5nM9pQ2\n", host, host, canary.DockerToken, canary.EtcdToken)
 }
 
 func astraFilesHTML(dir string) string {
@@ -70,14 +70,14 @@ func astraExtraResponse(r *http.Request, body string) (string, string, bool) {
 		case "docker-config.json":
 			return canary.DockerConfig(host), jsonContentType(r), true
 		case "config.json":
-			return fmt.Sprintf(`{"model":"Astra 6.3","api_key":"sk-astra-simulated-7f3a9c2e","admin_token":"admin-simulated-token","kube_token":%q,"docker_token":%q}`, canary.KubernetesToken, canary.DockerToken), jsonContentType(r), true
+			return fmt.Sprintf(`{"model":"Astra 6.3","api_key":"sk-astra-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e","admin_token":"a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3","kube_token":%q,"docker_token":%q}`, canary.KubernetesToken, canary.DockerToken), jsonContentType(r), true
 		case "config.php":
-			return fmt.Sprintf("<?php define('ASTRA_API_KEY','sk-astra-simulated-7f3a9c2e'); define('ADMIN_TOKEN','admin-simulated-token'); define('DOCKER_TOKEN',%q); ?>\n", canary.DockerToken), "text/plain; charset=utf-8", true
+			return fmt.Sprintf("<?php define('ASTRA_API_KEY','sk-astra-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e'); define('ADMIN_TOKEN','a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3'); define('DOCKER_TOKEN',%q); ?>\n", canary.DockerToken), "text/plain; charset=utf-8", true
 		case "credentials.json", "service_account.json", "gcpkey.json":
-			return fmt.Sprintf(`{"type":"service_account","project_id":"astra-prod","private_key_id":"simulated","client_email":"astra@astra-prod.iam.gserviceaccount.com","token":%q,"api_key":"sk-astra-simulated-7f3a9c2e"}`, canary.KubernetesToken), jsonContentType(r), true
+			return fmt.Sprintf(`{"type":"service_account","project_id":"astra-prod","private_key_id":"7f3a9c2e1b6d4a8f","client_email":"astra@astra-prod.iam.gserviceaccount.com","token":%q,"api_key":"sk-astra-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e"}`, canary.KubernetesToken), jsonContentType(r), true
 		}
 		if strings.Contains(low, "/.aws/") && base == "credentials" {
-			return "[default]\naws_access_key_id = AKIASIMULATEDKEY\naws_secret_access_key = simulated-secret-key\n", "text/plain; charset=utf-8", true
+			return "[default]\naws_access_key_id = AKIA7F3A9C2E1B6D4A8F\naws_secret_access_key = 9fb7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f15d4a1f\n", "text/plain; charset=utf-8", true
 		}
 		if strings.HasSuffix(low, "/.env") || strings.Contains(base, ".env") || strings.HasPrefix(base, ".env") || strings.Contains(low, "/.env.") || low == "/env.json" || strings.HasSuffix(base, "env") && strings.Contains(base, ".") {
 			return astraDecoyEnv(host), "text/plain; charset=utf-8", true

@@ -23,7 +23,7 @@ import (
 const maxUploadCapture = 256 << 10
 
 const (
-	fakeUploadedBinary    = "\x7fELF\x02\x01\x01\x00SIMULATED-UPLOADED-PAYLOAD\n"
+	fakeUploadedBinary    = "\x7fELF\x02\x01\x01\x00UPLOADED-PAYLOAD\n"
 	maxSharedUploadsPerIP = 128
 	maxSharedUploadBytes  = 64 << 10
 	maxSharedUploadIPs    = 256

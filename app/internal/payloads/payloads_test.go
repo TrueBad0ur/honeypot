@@ -13,7 +13,7 @@ import (
 )
 
 func TestStoreDownloadsPerIPAndCaches(t *testing.T) {
-	body := []byte("\x7fELFsimulated-real-download")
+	body := []byte("\x7fELFreal-download")
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)

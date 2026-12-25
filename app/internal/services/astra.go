@@ -20,7 +20,7 @@ func astraModelsJSON() string {
 }
 
 func astraTagsJSON() string {
-	return `{"models":[{"name":"astra:6.3","model":"astra:6.3","modified_at":"2026-12-01T10:00:00Z","size":987654321012,"digest":"astra63simulated","details":{"family":"astra","parameter_size":"6.3T","quantization_level":"FP8"},"latest":true}]}`
+	return `{"models":[{"name":"astra:6.3","model":"astra:6.3","modified_at":"2026-12-01T10:00:00Z","size":987654321012,"digest":"7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e2b9d7f4a1c6e3b8d5a2f9e0c1d4b7a80","details":{"family":"astra","parameter_size":"6.3T","quantization_level":"FP8"},"latest":true}]}`
 }
 
 func astraInferenceJSON(path string, now int64) string {

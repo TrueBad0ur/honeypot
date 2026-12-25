@@ -15,7 +15,7 @@ const liteLLMModelsJSON = `{"object":"list","data":[{"id":"gpt-4o","object":"mod
 
 const liteLLMModelInfoJSON = `{"data":[{"model_name":"gpt-4o","litellm_params":{"model":"openai/gpt-4o","api_base":"https://api.openai.com/v1","api_key":"os.environ/OPENAI_API_KEY"}},{"model_name":"claude-3-5-sonnet-20241022","litellm_params":{"model":"anthropic/claude-3-5-sonnet-20241022","api_base":"https://api.openai.com/v1","api_key":"os.environ/ANTHROPIC_API_KEY"}},{"model_name":"llama3-70b","litellm_params":{"model":"together_ai/meta-llama/llama3-70b","api_base":"https://api.openai.com/v1","api_key":"os.environ/TOGETHER_API_KEY"}}]}`
 
-const liteLLMKeyInfoJSON = `{"key_name":"default","info":{"key":"sk-litellm-simulated-key","key_name":"default","key_alias":"default","spend":0.0,"max_budget":null,"models":["gpt-4o","claude-3-5-sonnet-20241022","llama3-70b"],"created_at":"2026-01-01T00:00:00Z","expires":null}}`
+const liteLLMKeyInfoJSON = `{"key_name":"default","info":{"key":"sk-litellm-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e","key_name":"default","key_alias":"default","spend":0.0,"max_budget":null,"models":["gpt-4o","claude-3-5-sonnet-20241022","llama3-70b"],"created_at":"2026-01-01T00:00:00Z","expires":null}}`
 
 const liteLLMMetrics = "# HELP litellm_requests_total Total number of requests.\n# TYPE litellm_requests_total counter\nlitellm_requests_total{model=\"gpt-4o\",status=\"200\"} 12\n# HELP litellm_spend_total Total spend in USD.\n# TYPE litellm_spend_total counter\nlitellm_spend_total 0.42\n"
 
@@ -156,13 +156,13 @@ func liteLLMStreamResponse(p, model, id string) string {
 	model = jsonSafe(model)
 	switch p {
 	case "/v1/messages":
-		return fmt.Sprintf("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_%s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":%q,\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":16,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Simulated assistant reply.\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", id, model)
+		return fmt.Sprintf("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_%s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":%q,\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":16,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"I don't have enough context to answer that.\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", id, model)
 	case "/v1/completions":
-		return fmt.Sprintf("data: {\"id\":\"cmpl-%s\",\"object\":\"text_completion\",\"created\":%d,\"model\":%q,\"choices\":[{\"text\":\"Simulated completion.\",\"index\":0,\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", id, created, model)
+		return fmt.Sprintf("data: {\"id\":\"cmpl-%s\",\"object\":\"text_completion\",\"created\":%d,\"model\":%q,\"choices\":[{\"text\":\"I'm unable to complete that request.\",\"index\":0,\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", id, created, model)
 	case "/v1/responses":
-		return fmt.Sprintf("data: {\"type\":\"response.output_text.delta\",\"delta\":\"Simulated assistant reply.\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_%s\",\"status\":\"completed\",\"model\":%q}}\n\n", id, model)
+		return fmt.Sprintf("data: {\"type\":\"response.output_text.delta\",\"delta\":\"I don't have enough context to answer that.\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_%s\",\"status\":\"completed\",\"model\":%q}}\n\n", id, model)
 	default:
-		return fmt.Sprintf("data: {\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Simulated assistant reply.\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", id, created, model, id, created, model)
+		return fmt.Sprintf("data: {\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"I don't have enough context to answer that.\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", id, created, model, id, created, model)
 	}
 }
 
@@ -241,18 +241,18 @@ func LiteLLMHandler(log *servicelog.Log) http.Handler {
 			headers := map[string]string(nil)
 			switch p {
 			case "/v1/chat/completions":
-				resp = fmt.Sprintf(`{"id":"chatcmpl-%s","object":"chat.completion","created":%d,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"Simulated completion."},"finish_reason":"stop"}],"usage":{"prompt_tokens":16,"completion_tokens":8,"total_tokens":24}}`, id, nowUnix, model)
+				resp = fmt.Sprintf(`{"id":"chatcmpl-%s","object":"chat.completion","created":%d,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"I'm unable to complete that request."},"finish_reason":"stop"}],"usage":{"prompt_tokens":16,"completion_tokens":8,"total_tokens":24}}`, id, nowUnix, model)
 			case "/v1/completions":
-				resp = fmt.Sprintf(`{"id":"cmpl-%s","object":"text_completion","created":%d,"model":%q,"choices":[{"text":"Simulated completion.","index":0,"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`, id, nowUnix, model)
+				resp = fmt.Sprintf(`{"id":"cmpl-%s","object":"text_completion","created":%d,"model":%q,"choices":[{"text":"I'm unable to complete that request.","index":0,"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`, id, nowUnix, model)
 			case "/v1/messages":
-				resp = fmt.Sprintf(`{"id":"msg_%s","type":"message","role":"assistant","model":%q,"content":[{"type":"text","text":"Simulated assistant reply."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":16,"output_tokens":8}}`, id, model)
+				resp = fmt.Sprintf(`{"id":"msg_%s","type":"message","role":"assistant","model":%q,"content":[{"type":"text","text":"I don't have enough context to answer that."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":16,"output_tokens":8}}`, id, model)
 				headers = map[string]string{"Anthropic-Version": "2023-06-01"}
 			case "/v1/embeddings":
 				resp = fmt.Sprintf(`{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.01,0.02,-0.03,0.04]}],"model":%q,"usage":{"prompt_tokens":8,"total_tokens":8}}`, model)
 			case "/api/embeddings":
 				resp = `{"embedding":[0.01,0.02,-0.03,0.04]}`
 			case "/v1/responses":
-				resp = fmt.Sprintf(`{"id":"resp_%s","object":"response","created_at":%d,"status":"completed","model":%q,"output":[{"type":"message","id":"msg_%s","role":"assistant","content":[{"type":"output_text","text":"Simulated assistant reply.","annotations":[]}]}],"usage":{"input_tokens":16,"output_tokens":8,"total_tokens":24}}`, id, nowUnix, model, id)
+				resp = fmt.Sprintf(`{"id":"resp_%s","object":"response","created_at":%d,"status":"completed","model":%q,"output":[{"type":"message","id":"msg_%s","role":"assistant","content":[{"type":"output_text","text":"I don't have enough context to answer that.","annotations":[]}]}],"usage":{"input_tokens":16,"output_tokens":8,"total_tokens":24}}`, id, nowUnix, model, id)
 			}
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
 		default:

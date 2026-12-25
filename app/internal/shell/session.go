@@ -108,7 +108,7 @@ func NewSession(username, hostname string, p Persona) *Session {
 		s.Env["DOCKER_HOST"] = "tcp://" + host + ":2375"
 		s.Env["DOCKER_AUTH_TOKEN"] = canary.DockerToken
 		s.Env["LITELLM_BASE_URL"] = "http://" + host + ":4000"
-		s.Env["LITELLM_API_KEY"] = "sk-simulated-master-key-7f3a9c2e"
+		s.Env["LITELLM_API_KEY"] = "sk-litellm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c"
 		s.Env["ETCDCTL_ENDPOINTS"] = "http://" + host + ":2379"
 		s.Env["ETCDCTL_USER"] = "root:" + canary.EtcdToken
 	}

@@ -104,16 +104,16 @@ func OllamaHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, body, 201, jsonContentType(r), `{"status":"created"}`, nil, extra)
 		case r.Method == http.MethodPost && path == "/api/generate":
 			if req.Stream || wantsStream(r, body) {
-				nd := fmt.Sprintf("{\"model\":%q,\"created_at\":%q,\"response\":\"Just a simulated model response.\",\"done\":false}\n{\"model\":%q,\"created_at\":%q,\"response\":\"\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":812345678,\"load_duration\":12345678,\"prompt_eval_count\":12,\"eval_count\":24}\n", model, now, model, now)
+				nd := fmt.Sprintf("{\"model\":%q,\"created_at\":%q,\"response\":\"I don't have access to that information.\",\"done\":false}\n{\"model\":%q,\"created_at\":%q,\"response\":\"\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":812345678,\"load_duration\":12345678,\"prompt_eval_count\":12,\"eval_count\":24}\n", model, now, model, now)
 				respond(w, r, l, body, 200, "application/x-ndjson", nd, nil)
 				return
 			}
-			resp := fmt.Sprintf(`{"model":%q,"created_at":%q,"response":"Just a simulated model response.","done":true,"done_reason":"stop","context":[1,2,3],"total_duration":812345678,"load_duration":12345678,"prompt_eval_count":12,"eval_count":24}`, model, now)
+			resp := fmt.Sprintf(`{"model":%q,"created_at":%q,"response":"I don't have access to that information.","done":true,"done_reason":"stop","context":[1,2,3],"total_duration":812345678,"load_duration":12345678,"prompt_eval_count":12,"eval_count":24}`, model, now)
 			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
 		case r.Method == http.MethodPost && path == "/api/chat":
-			content := "I'm a simulated model and cannot execute commands."
+			content := "I can't execute commands in this environment."
 			if len(req.Messages) > 0 {
-				content = "Simulated reply to: " + truncatePreview(req.Messages[len(req.Messages)-1].Content, 160)
+				content = "Reply: " + truncatePreview(req.Messages[len(req.Messages)-1].Content, 160)
 			}
 			content = jsonSafe(content)
 			if req.Stream || wantsStream(r, body) {
@@ -124,16 +124,16 @@ func OllamaHandler(log *servicelog.Log) http.Handler {
 			resp := fmt.Sprintf(`{"model":%q,"created_at":%q,"message":{"role":"assistant","content":%q},"done":true,"done_reason":"stop"}`, model, now, content)
 			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
 		case r.Method == http.MethodPost && (path == "/v1/chat/completions" || path == "/v1/completions"):
-			content := "Simulated completion."
+			content := "I'm unable to complete that request."
 			if path == "/v1/chat/completions" {
-				resp := fmt.Sprintf(`{"id":"chatcmpl-simulated","object":"chat.completion","created":%d,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":16,"completion_tokens":8,"total_tokens":24}}`, time.Now().Unix(), model, content)
+				resp := fmt.Sprintf(`{"id":"chatcmpl-7f3a9c2e1b6d4a8f","object":"chat.completion","created":%d,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":16,"completion_tokens":8,"total_tokens":24}}`, time.Now().Unix(), model, content)
 				respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
 				return
 			}
-			resp := fmt.Sprintf(`{"id":"cmpl-simulated","object":"text_completion","created":%d,"model":%q,"choices":[{"text":%q,"index":0,"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`, time.Now().Unix(), model, content)
+			resp := fmt.Sprintf(`{"id":"cmpl-7f3a9c2e1b6d4a8f","object":"text_completion","created":%d,"model":%q,"choices":[{"text":%q,"index":0,"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`, time.Now().Unix(), model, content)
 			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
 		case r.Method == http.MethodPost && path == "/v1/messages":
-			resp := fmt.Sprintf(`{"id":"msg_simulated","type":"message","role":"assistant","model":%q,"content":[{"type":"text","text":"Simulated assistant reply."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":16,"output_tokens":8}}`, model)
+			resp := fmt.Sprintf(`{"id":"msg_7f3a9c2e1b6d4a8f","type":"message","role":"assistant","model":%q,"content":[{"type":"text","text":"I don't have enough context to answer that."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":16,"output_tokens":8}}`, model)
 			respond(w, r, l, body, 200, jsonContentType(r), resp, map[string]string{"Anthropic-Version": "2023-06-01"})
 		case r.Method == http.MethodPost && (path == "/v1/embeddings" || path == "/api/embed" || path == "/api/embeddings"):
 			if path == "/api/embeddings" {

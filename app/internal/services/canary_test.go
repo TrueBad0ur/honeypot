@@ -47,7 +47,7 @@ func TestCanaryTokenReuseDetection(t *testing.T) {
 	}
 
 	// A token in a body is detected on another service.
-	body := `{"token":"simulated-token-7f3a9c2e"}`
+	body := `{"token":"7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e2b9d7f4a1c6e3b8d"}`
 	req3 := httptest.NewRequest(http.MethodPost, "http://185.210.153.154:8080/api/login", strings.NewReader(body))
 	req3.RemoteAddr = "198.51.100.78:40123"
 	req3.Header.Set("Content-Type", "application/json")
@@ -66,7 +66,7 @@ func TestCanaryBodyAndQueryPreserved(t *testing.T) {
 		gotBody = string(b)
 		_, _ = io.WriteString(w, "ok")
 	}))
-	req := httptest.NewRequest(http.MethodPost, "http://example.test/script?token=admin-simulated-token", strings.NewReader("script=println(1)"))
+	req := httptest.NewRequest(http.MethodPost, "http://example.test/script?token=a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3", strings.NewReader("script=println(1)"))
 	req.RemoteAddr = "198.51.100.79:5555"
 	req.Host = "example.test"
 	rec := httptest.NewRecorder()
@@ -90,7 +90,7 @@ func TestCanaryDockerAndBasicAuthDetection(t *testing.T) {
 	req.Header.Set("X-Registry-Auth", registryAuth)
 	withCanary(log, "docker", "http", next).ServeHTTP(httptest.NewRecorder(), req)
 
-	basicJenkins := base64.StdEncoding.EncodeToString([]byte("admin:admin-simulated-token"))
+	basicJenkins := base64.StdEncoding.EncodeToString([]byte("admin:a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3"))
 	req2 := httptest.NewRequest(http.MethodGet, "http://185.210.153.154:8080/api/json", nil)
 	req2.RemoteAddr = "198.51.100.81:40000"
 	req2.Header.Set("Authorization", "Basic "+basicJenkins)

@@ -31,7 +31,7 @@ func TestNewProbeAdaptations(t *testing.T) {
 		{"/me/api/json", `"authenticated":true`},
 		{"/asynchPeople/api/json", "admin"},
 		{"/credentials/api/json", "jenkins-admin-token"},
-		{"/config.xml", "admin-simulated-token"},
+		{"/config.xml", "a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3"},
 		{"/securityRealm/createAccount", "Sign in"},
 	} {
 		rec := request(t, jenkins, "GET", tc.path, "")

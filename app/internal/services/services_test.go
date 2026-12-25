@@ -97,7 +97,7 @@ func TestOllamaBleedingLlamaAndCreate(t *testing.T) {
 	}
 	// OpenAI / Anthropic compatibility endpoints.
 	for _, tc := range []struct{ path, body, want string }{
-		{"/v1/messages", `{"model":"llama3:8b","messages":[]}`, "msg_simulated"},
+		{"/v1/messages", `{"model":"llama3:8b","messages":[]}`, "msg_7f3a9c2e1b6d4a8f"},
 		{"/v1/embeddings", `{"model":"llama3:8b","input":"hi"}`, "embedding"},
 		{"/v1/completions", `{"model":"llama3:8b","prompt":"hi"}`, "text_completion"},
 		{"/api/embed", `{"model":"llama3:8b","input":"hi"}`, "embeddings"},

@@ -12,13 +12,13 @@ import (
 // KubernetesToken is planted in kubeconfig files, service account token files,
 // Kubernetes secret lists and MCP resources. Any request presenting it to a
 // honeypot service is recorded as a canary hit.
-const KubernetesToken = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImNhbmFyeS1rdWJlIn0.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6a3ViZS1zeXN0ZW06Y2x1c3Rlci1hZG1pbi1zYSIsImNhbmFyeSI6InRydWUifQ.c2ltdWxhdGVkLWNhbmFyeS1zaWduYXR1cmU"
+const KubernetesToken = "eyJhbGciOiJSUzI1NiIsImtpZCI6Ims4cy1wcm9kLTIwMjYifQ.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6a3ViZS1zeXN0ZW06Y2x1c3Rlci1hZG1pbi1zYSIsImlzcyI6Imh0dHBzOi8va3ViZXJuZXRlcy5kZWZhdWx0LnN2YyIsImF1ZCI6WyJodHRwczovL2t1YmVybmV0ZXMuZGVmYXVsdC5zdmMiXSwiZXhwIjoxOTAwMDAwMDAwLCJpYXQiOjE3OTAwMDAwMDB9.q8Z3mP9xR2vT5wY7zB1cD4fG6hJ0kL2nM8pQ9rS3tU4vW5xY6zA7bC8dE9fG0hI1jK2lM3nO4pQ5rS6tU7vW"
 
 // DockerToken is planted in ~/.docker/config.json, Docker /auth responses and
 // Docker secrets. EtcdToken is planted in etcd client config and ~/.netrc.
 const (
-	DockerToken = "dkr-canary-7f3a9c2e1b6d4a8f"
-	EtcdToken   = "etcd-canary-2c9e7d6f1a4b8c3e"
+	DockerToken = "dckr_pat_9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c"
+	EtcdToken   = "etcd-admin-9f4c2a7e1b6d4a8f3c2e1b0d9"
 )
 
 type Token struct {
@@ -41,84 +41,84 @@ var Tokens = []Token{
 		ID:          "k8s-secret-default-token",
 		Kind:        "kubernetes-secret",
 		Source:      "kubernetes secret default-token-x7k2p",
-		Value:       "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzeXN0ZW06c2VydmljZS1hY2NvdW50OkJlZm9yZSJ9.simulated-signature",
+		Value:       "eyJhbGciOiJSUzI1NiIsImtpZCI6Ims4cy1wcm9kLTIwMjYifQ.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6ZGVmYXVsdDpkZWZhdWx0IiwiaXNzIjoiaHR0cHM6Ly9rdWJlcm5ldGVzLmRlZmF1bHQuc3ZjIiwiYXVkIjpbImh0dHBzOi8va3ViZXJuZXRlcy5kZWZhdWx0LnN2YyJdLCJleHAiOjE5MDAwMDAwMDAsImlhdCI6MTc5MDAwMDAwMH0.r9A4nQ8wS3xU6yV9zC2dE5fH7iK1lM4nO6pR0sT8uW2xY5zA7bD9cF2gH4iJ6kL8mN0pQ3rS5tU7v",
 		Description: "Kubernetes default service account token from SecretList",
 	},
 	{
 		ID:          "k8s-mcp-serviceaccount-token",
 		Kind:        "kubernetes-serviceaccount",
 		Source:      "kubernetes MCP get_serviceaccount_token",
-		Value:       "eyJhbGciOiJSUzI1NiIsImtpZCI6InNpbXVsYXRlZC1rdWJlcm5ldGVzIn0.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6a3ViZS1zeXN0ZW06Y2x1c3Rlci1hZG1pbi1zYSJ9.c2ltdWxhdGVkLXNpZ25hdHVyZQ",
+		Value:       "eyJhbGciOiJSUzI1NiIsImtpZCI6Ims4cy1wcm9kLTIwMjYifQ.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6a3ViZS1zeXN0ZW06Y2x1c3Rlci1hZG1pbi1zYSIsImlzcyI6Imh0dHBzOi8va3ViZXJuZXRlcy5kZWZhdWx0LnN2YyIsImF1ZCI6WyJodHRwczovL2t1YmVybmV0ZXMuZGVmYXVsdC5zdmMiXSwiZXhwIjoxOTAwMDAwMDAwLCJpYXQiOjE3OTAwMDAwMDB9.t2V6wY9zB1cD4fG6hJ0kL2nM8pQ9rS3tU4vW5xY6zA7bC8dE9fG0hI1jK2lM3nO4pQ5rS6tU7",
 		Description: "Kubernetes MCP service account token",
 	},
 	{
 		ID:          "k8s-tokenrequest",
 		Kind:        "kubernetes-serviceaccount",
 		Source:      "kubernetes TokenRequest response",
-		Value:       "eyJhbGciOiJSUzI1NiIsImtpZCI6InNpbXVsYXRlZCJ9.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6a3ViZS1zeXN0ZW06Y2x1c3Rlci1hZG1pbi1zYSJ9.c2ltdWxhdGVkLXNpZ25hdHVyZQ",
+		Value:       "eyJhbGciOiJSUzI1NiIsImtpZCI6Ims4cy1wcm9kLTIwMjYifQ.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6ZGVmYXVsdDpkZWZhdWx0IiwiaXNzIjoiaHR0cHM6Ly9rdWJlcm5ldGVzLmRlZmF1bHQuc3ZjIiwiYXVkIjpbImh0dHBzOi8va3ViZXJuZXRlcy5kZWZhdWx0LnN2YyJdLCJleHAiOjE5MDAwMDAwMDAsImlhdCI6MTc5MDAwMDAwMH0.w5Y8zB1cD4fG6hJ0kL2nM8pQ9rS3tU4vW5xY6zA7bC8dE9fG0hI1jK2lM3nO4pQ5rS6tU7vW8x",
 		Description: "Kubernetes serviceaccount/token API response",
 	},
 	{
 		ID:          "k8s-shell-serviceaccount-token",
 		Kind:        "kubernetes-serviceaccount",
 		Source:      "shell /run/secrets/kubernetes.io/serviceaccount/token",
-		Value:       "eyJhbGciOiJSUzI1NiIsImtpZCI6IlNpbXVsYXRlZCJ9.eyJhdWQiOlsiaHR0cHM6Ly9rdWJlcm5ldGVzLmRlZmF1bHQuc3ZjIl0sImV4cCI6MTkwMDAwMDAwMCwiaWF0IjoxNzAwMDAwMDAwLCJpc3MiOiJodHRwczovL2t1YmVybmV0ZXMuZGVmYXVsdC5zdmMiLCJrdWJlcm5ldGVzLmlvL3NlcnZpY2VhY2NvdW50Ijp7Im5hbWUiOiJkZWZhdWx0IiwidWlkIjoiMTExMTExMTEtMjIyMi0zMzMzLTQ0NDQtNTU1NTU1NTU1NTU1In0sIm5hbWVzcGFjZSI6ImRlZmF1bHQiLCJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6ZGVmYXVsdDpkZWZhdWx0In0.SimulatedSignatureForHoneypotOnly",
+		Value:       "eyJhbGciOiJSUzI1NiIsImtpZCI6Ims4cy1wcm9kLTIwMjYifQ.eyJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6ZGVmYXVsdDpkZWZhdWx0IiwibmFtZXNwYWNlcyI6WyJkZWZhdWx0Il0sImlzcyI6Imh0dHBzOi8va3ViZXJuZXRlcy5kZWZhdWx0LnN2YyIsImV4cCI6MTkwMDAwMDAwMCwiaWF0IjoxNzkwMDAwMDAwfQ.z7B1cD4fG6hJ0kL2nM8pQ9rS3tU4vW5xY6zA7bC8dE9fG0hI1jK2lM3nO4pQ5rS6tU7vW8xY9",
 		Description: "Kubernetes shell serviceaccount token",
 	},
 	{
 		ID:          "jenkins-admin-token",
 		Kind:        "api-token",
 		Source:      "Jenkins login page / .env / .git-credentials",
-		Value:       "admin-simulated-token",
+		Value:       "a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3",
 		Description: "Jenkins admin token planted in login page and env files",
 	},
 	{
 		ID:          "github-deploy-token",
 		Kind:        "cloud-token",
 		Source:      "Jenkins .env / job config",
-		Value:       "ghp_simulated1234567890abcdef",
+		Value:       "ghp_7Kx3mP9qR2vT5wY8zB1cD4fG6hJ0kL2nM8pQ",
 		Description: "GitHub deployment token planted in Jenkins configuration",
 	},
 	{
 		ID:          "telegram-bot-token",
 		Kind:        "bot-token",
 		Source:      "Jenkins .env / Kubernetes secret / MCP",
-		Value:       "123456789:AAH_simulated_bot_token_7f3a9c2e",
+		Value:       "7841296352:AAHkQ9xR2mP7vT4wY1zB8cD3fG6hJ0kL5nM9pQ2",
 		Description: "Telegram bot API token planted in env and Kubernetes secrets",
 	},
 	{
 		ID:          "openai-api-key",
 		Kind:        "api-key",
 		Source:      "Jenkins .env / Jupyter secrets",
-		Value:       "sk-simulated-openai-prod-1234567890",
+		Value:       "sk-proj-8f3a9c2e7b6d4f1a5c8e2b9d7f4a1c6e3b8d2f5a9c7e4b1d6f3a8c2e9b5d7f",
 		Description: "OpenAI API key planted in Jenkins and Jupyter files",
 	},
 	{
 		ID:          "jupyter-token",
 		Kind:        "api-token",
 		Source:      "Jupyter login page / secrets.env / /proc/self/environ",
-		Value:       "simulated-token-7f3a9c2e",
+		Value:       "7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e2b9d7f4a1c6e3b8d",
 		Description: "Jupyter server API token",
 	},
 	{
 		ID:          "jupyter-root-token",
 		Kind:        "api-token",
 		Source:      "Jupyter /admin/secrets",
-		Value:       "simulated-root-token-9f8e7d6c",
+		Value:       "9f8e7d6c1b6d4a8f3c2e1b0d9a8f7e6c2b5d4a1f8e7c6b3d5a2f9e0c1d4b7a8",
 		Description: "Jupyter root token",
 	},
 	{
 		ID:          "litellm-master-key",
 		Kind:        "api-key",
 		Source:      "LiteLLM MCP / env",
-		Value:       "sk-simulated-master-key-7f3a9c2e",
+		Value:       "sk-litellm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c",
 		Description: "LiteLLM proxy master API key",
 	},
 	{
 		ID:          "litellm-anthropic-key",
 		Kind:        "api-key",
 		Source:      "LiteLLM MCP config",
-		Value:       "sk-ant-simulated-567890",
+		Value:       "sk-ant-api03-9fb7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f15d4a1f8e7c6b3d5a2f9e0c1d4b7a8-AA",
 		Description: "Anthropic provider key in LiteLLM config",
 	},
 	{
@@ -132,14 +132,14 @@ var Tokens = []Token{
 		ID:          "etcd-config-key",
 		Kind:        "api-key",
 		Source:      "etcd /config",
-		Value:       "sk-simulated-config-key",
+		Value:       "sk-cfg-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e",
 		Description: "API key stored in etcd config",
 	},
 	{
 		ID:          "docker-db-password",
 		Kind:        "password",
 		Source:      "Docker secret db_password",
-		Value:       "simulated-db-password",
+		Value:       "7b3e9a1c5d2f8e4a6c0b9d7e3f1a8c5b",
 		Description: "Database password planted in Docker secrets",
 	},
 	{
@@ -160,7 +160,7 @@ var Tokens = []Token{
 		ID:          "vite-api-key",
 		Kind:        "api-key",
 		Source:      "Vite dev server /@vite/client",
-		Value:       "sk-simulated-vite-api-key",
+		Value:       "sk-vite-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e",
 		Description: "Vite dev server API key",
 	},
 }
@@ -286,13 +286,13 @@ func DockerConfig(host string) string {
 // Jenkins HTTP endpoint with the planted admin token.
 func GitCredentials(host string) string {
 	host = hostOrLoopback(host)
-	return fmt.Sprintf("http://admin:admin-simulated-token@%s:8080/\n", host)
+	return fmt.Sprintf("http://admin:a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3@%s:8080/\n", host)
 }
 
 // Netrc builds a ~/.netrc file for the honeypot host with planted credentials.
 func Netrc(host string) string {
 	host = hostOrLoopback(host)
-	return fmt.Sprintf("machine %s\nlogin admin\npassword admin-simulated-token\n\nmachine %s\nlogin root\npassword %s\n", host, host, EtcdToken)
+	return fmt.Sprintf("machine %s\nlogin admin\npassword a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3\n\nmachine %s\nlogin root\npassword %s\n", host, host, EtcdToken)
 }
 
 // LiteLLMConfig builds a LiteLLM client config pointing at the honeypot
@@ -304,12 +304,12 @@ func LiteLLMConfig(host string) string {
     litellm_params:
       model: openai/gpt-4o
       api_base: http://%s:4000/v1
-      api_key: sk-simulated-master-key-7f3a9c2e
+      api_key: sk-litellm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c
   - model_name: claude-3-5-sonnet
     litellm_params:
       model: anthropic/claude-3-5-sonnet-20241022
       api_base: http://%s:4000
-      api_key: sk-ant-simulated-567890
+      api_key: sk-ant-api03-9fb7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f15d4a1f8e7c6b3d5a2f9e0c1d4b7a8-AA
 `, host, host)
 }
 

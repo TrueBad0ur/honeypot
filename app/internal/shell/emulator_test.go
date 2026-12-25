@@ -492,8 +492,8 @@ func TestKubeconfigCanaryInShell(t *testing.T) {
 	}
 	for _, check := range []struct{ file, want string }{
 		{"/root/.docker/config.json", "185.210.153.154:2375"},
-		{"/root/.netrc", "admin-simulated-token"},
-		{"/root/.git-credentials", "http://admin:admin-simulated-token@185.210.153.154:8080/"},
+		{"/root/.netrc", "a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3"},
+		{"/root/.git-credentials", "http://admin:a7f3c9e21b6d48f0c5a2e9b7d4f1a8c3@185.210.153.154:8080/"},
 		{"/root/.config/litellm/config.yaml", "http://185.210.153.154:4000/v1"},
 		{"/etc/etcd/etcd.conf", "root:" + canary.EtcdToken},
 	} {

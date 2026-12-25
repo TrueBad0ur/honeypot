@@ -75,7 +75,7 @@ func ConnContext(ctx context.Context, c net.Conn) context.Context {
 }
 
 const (
-	viteClientJS = `// Vite dev server client (simulated)
+	viteClientJS = `// Vite dev server client
 export const createHotContext = (ownerPath) => ({
   accept(deps, cb) {},
   dispose(cb) {},
@@ -84,10 +84,10 @@ export const createHotContext = (ownerPath) => ({
   invalidate() {},
 });
 window.__vite_plugin_react_preamble_installed__ = true;
-const viteConfig = { base: '/', mode: 'development', env: { VITE_API_KEY: 'sk-simulated-vite-api-key', VITE_ADMIN_TOKEN: 'simulated-vite-admin-token' } };
+const viteConfig = { base: '/', mode: 'development', env: { VITE_API_KEY: 'sk-vite-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e', VITE_ADMIN_TOKEN: 'vite-adm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c' } };
 export default viteConfig;
 `
-	viteIDStub = `export default { env: { VITE_API_KEY: "sk-simulated-vite-api-key", VITE_ADMIN_TOKEN: "simulated-vite-admin-token" }, version: "5.4.11" };
+	viteIDStub = `export default { env: { VITE_API_KEY: "sk-vite-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e", VITE_ADMIN_TOKEN: "vite-adm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c" }, version: "5.4.11" };
 `
 	vitePackageJSON    = `{"name":"vite","version":"5.4.11","description":"Native-ESM powered web dev build tool","type":"module","bin":{"vite":"bin/vite.js"},"engines":{"node":"^18.0.0 || >=20.0.0"},"dependencies":{"esbuild":"^0.21.3","postcss":"^8.4.38","rollup":"^4.18.0"}}`
 	probeLoginHTML     = `<!DOCTYPE html><html><head><title>Sign in</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><h1>Sign in</h1><form method="post" action="/login"><input name="username" placeholder="username"><input name="password" type="password" placeholder="password"><button type="submit">Log in</button></form><p>Internal administration console</p></body></html>`

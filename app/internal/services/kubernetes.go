@@ -95,7 +95,7 @@ func KubernetesAPIHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodGet && p == "/openapi/v2":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"swagger":"2.0","info":{"title":"Kubernetes","version":"v1.29.4"},"paths":{}}`, nil)
 		case r.Method == http.MethodGet && p == "/openapi/v3":
-			respond(w, r, l, body, 200, jsonContentType(r), `{"paths":{"api/v1":{"serverRelativeURL":"/openapi/v3/api/v1?hash=simulated"}}}`, nil)
+			respond(w, r, l, body, 200, jsonContentType(r), `{"paths":{"api/v1":{"serverRelativeURL":"/openapi/v3/api/v1?hash=7f3a9c2e1b6d4a8f"}}}`, nil)
 		case r.Method == http.MethodGet && p == "/api/v1/namespaces":
 			respond(w, r, l, body, 200, jsonContentType(r), kubeNamespacesJSON, nil)
 		case r.Method == http.MethodGet && (p == "/api/v1/pods" || strings.HasSuffix(p, "/pods") || (strings.Contains(p, "/pods/") && !strings.HasSuffix(p, "/exec"))):
@@ -262,11 +262,11 @@ func kubeletExecOutput(cmd string) string {
 	case strings.Contains(low, "serviceaccount/token") || strings.Contains(low, "var/run/secrets"):
 		return canary.KubernetesToken + "\n"
 	case strings.Contains(low, "ca.crt"):
-		return "-----BEGIN CERTIFICATE-----\nMIIBszCCAVugAwIBAgIU...simulated...\n-----END CERTIFICATE-----\n"
+		return "-----BEGIN CERTIFICATE-----\nMIIBszCCAVugAwIBAgIU...Q29kZUdlbmVyYXRlZA...\n-----END CERTIFICATE-----\n"
 	case strings.Contains(low, "env"):
-		return "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nHOSTNAME=web-7d9f8b6c5d-abcde\nKUBERNETES_SERVICE_HOST=10.96.0.1\nKUBERNETES_SERVICE_PORT=443\nKUBERNETES_PORT=tcp://10.96.0.1:443\nDB_PASSWORD=simulated-secret\nNODE_ENV=production\n"
+		return "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nHOSTNAME=web-7d9f8b6c5d-abcde\nKUBERNETES_SERVICE_HOST=10.96.0.1\nKUBERNETES_SERVICE_PORT=443\nKUBERNETES_PORT=tcp://10.96.0.1:443\nDB_PASSWORD=b7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f1\nNODE_ENV=production\n"
 	case strings.Contains(low, ".env") || strings.Contains(low, "secret"):
-		return "JWT_TOKEN=eyJhbGciOiJSUzI1NiJ9.c2ltdWxhdGVk.toKEN\nDATABASE_URL=postgres://app:simulated@db:5432/app\nAWS_ACCESS_KEY_ID=AKIASIMULATEDKEY\nAWS_SECRET_ACCESS_KEY=simulated-secret-key\n"
+		return "JWT_TOKEN=eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhcHAifQ.4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c\nDATABASE_URL=postgres://app:4c2a7e1b6d4a8f@db:5432/app\nAWS_ACCESS_KEY_ID=AKIA7F3A9C2E1B6D4A8F\nAWS_SECRET_ACCESS_KEY=9fb7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f15d4a1f\n"
 	case strings.HasPrefix(strings.TrimSpace(low), "id") || strings.Contains(low, "whoami"):
 		return "uid=0(root) gid=0(root) groups=0(root)\n"
 	case strings.Contains(low, "hostname"):

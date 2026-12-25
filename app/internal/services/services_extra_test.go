@@ -192,7 +192,7 @@ func TestDockerAttachAndNewEndpoints(t *testing.T) {
 		t.Fatalf("mcp tools = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = request(t, ll, "POST", "/api/mcp", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"litellm_list_models"}}`)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Simulated LiteLLM MCP tool litellm_list_models") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "LiteLLM MCP tool litellm_list_models") {
 		t.Fatalf("mcp call = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = request(t, ll, "POST", "/messages", `{"jsonrpc":"2.0","method":"notifications/initialized"}`)

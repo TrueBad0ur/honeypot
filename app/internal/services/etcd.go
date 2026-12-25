@@ -17,15 +17,15 @@ import (
 
 const etcdHeaderJSON = `{"cluster_id":"14841639068965178418","member_id":"10276657743932975437","revision":"123456","raft_term":"2"}`
 
-const etcdV2RootJSON = `{"action":"get","node":{"key":"/","dir":true,"modifiedIndex":1229,"createdIndex":1229,"nodes":[{"key":"/registry","dir":true,"modifiedIndex":1230,"createdIndex":1230,"nodes":[{"key":"/registry/secrets","dir":true,"modifiedIndex":1231,"createdIndex":1231,"nodes":[{"key":"/registry/secrets/db","value":"postgres://admin:simulated-secret@db:5432/prod","modifiedIndex":1234,"createdIndex":1234}]}]},{"key":"/kubeadm","dir":true,"modifiedIndex":1235,"createdIndex":1235,"nodes":[{"key":"/kubeadm/token","value":"abcdef.0123456789abcdef","modifiedIndex":1235,"createdIndex":1235}]},{"key":"/config","value":"{\"api_key\":\"sk-simulated-config-key\"}","modifiedIndex":1236,"createdIndex":1236}]}}`
+const etcdV2RootJSON = `{"action":"get","node":{"key":"/","dir":true,"modifiedIndex":1229,"createdIndex":1229,"nodes":[{"key":"/registry","dir":true,"modifiedIndex":1230,"createdIndex":1230,"nodes":[{"key":"/registry/secrets","dir":true,"modifiedIndex":1231,"createdIndex":1231,"nodes":[{"key":"/registry/secrets/db","value":"postgres://admin:b7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f1@db:5432/prod","modifiedIndex":1234,"createdIndex":1234}]}]},{"key":"/kubeadm","dir":true,"modifiedIndex":1235,"createdIndex":1235,"nodes":[{"key":"/kubeadm/token","value":"abcdef.0123456789abcdef","modifiedIndex":1235,"createdIndex":1235}]},{"key":"/config","value":"{\"api_key\":\"sk-cfg-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e\"}","modifiedIndex":1236,"createdIndex":1236}]}}`
 
-const etcdV2RegistryJSON = `{"action":"get","node":{"key":"/registry","dir":true,"modifiedIndex":1230,"createdIndex":1230,"nodes":[{"key":"/registry/secrets","dir":true,"modifiedIndex":1231,"createdIndex":1231,"nodes":[{"key":"/registry/secrets/db","value":"postgres://admin:simulated-secret@db:5432/prod","modifiedIndex":1234,"createdIndex":1234}]}]}}`
+const etcdV2RegistryJSON = `{"action":"get","node":{"key":"/registry","dir":true,"modifiedIndex":1230,"createdIndex":1230,"nodes":[{"key":"/registry/secrets","dir":true,"modifiedIndex":1231,"createdIndex":1231,"nodes":[{"key":"/registry/secrets/db","value":"postgres://admin:b7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f1@db:5432/prod","modifiedIndex":1234,"createdIndex":1234}]}]}}`
 
-const etcdV2SecretsJSON = `{"action":"get","node":{"key":"/registry/secrets","dir":true,"modifiedIndex":1231,"createdIndex":1231,"nodes":[{"key":"/registry/secrets/db","value":"postgres://admin:simulated-secret@db:5432/prod","modifiedIndex":1234,"createdIndex":1234}]}}`
+const etcdV2SecretsJSON = `{"action":"get","node":{"key":"/registry/secrets","dir":true,"modifiedIndex":1231,"createdIndex":1231,"nodes":[{"key":"/registry/secrets/db","value":"postgres://admin:b7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f1@db:5432/prod","modifiedIndex":1234,"createdIndex":1234}]}}`
 
 const etcdV2KubeadmJSON = `{"action":"get","node":{"key":"/kubeadm","dir":true,"modifiedIndex":1235,"createdIndex":1235,"nodes":[{"key":"/kubeadm/token","value":"abcdef.0123456789abcdef","modifiedIndex":1235,"createdIndex":1235}]}}`
 
-const etcdV2ConfigJSON = `{"action":"get","node":{"key":"/config","value":"{\"api_key\":\"sk-simulated-config-key\"}","modifiedIndex":1236,"createdIndex":1236}}`
+const etcdV2ConfigJSON = `{"action":"get","node":{"key":"/config","value":"{\"api_key\":\"sk-cfg-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e\"}","modifiedIndex":1236,"createdIndex":1236}}`
 
 const etcdV2MembersJSON = `{"members":[{"id":"10276657743932975437","name":"etcd-0","peerURLs":["http://127.0.0.1:2380"],"clientURLs":["http://127.0.0.1:2379"]}]}`
 
@@ -93,11 +93,11 @@ func etcdV2Lookup(key string) string {
 	case "/config":
 		return etcdV2ConfigJSON
 	}
-	value := "simulated-secret"
+	value := "b7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f1"
 	if strings.HasSuffix(key, "/token") {
 		value = "abcdef.0123456789abcdef"
 	} else if strings.HasSuffix(key, "/password") {
-		value = "simulated-password"
+		value = "b7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f1"
 	}
 	b, _ := json.Marshal(map[string]any{
 		"action": "get",
@@ -199,7 +199,7 @@ func EtcdHandler(log *servicelog.Log) http.Handler {
 				},
 				"prevNode": map[string]any{
 					"key":           key,
-					"value":         "simulated-secret",
+					"value":         "b7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f1",
 					"modifiedIndex": 1236,
 					"createdIndex":  1236,
 				},
@@ -225,8 +225,8 @@ func EtcdHandler(log *servicelog.Log) http.Handler {
 				key1 = base64.StdEncoding.EncodeToString([]byte("/registry/secrets/db"))
 			}
 			key2 := base64.StdEncoding.EncodeToString([]byte(base + "/config"))
-			val1 := base64.StdEncoding.EncodeToString([]byte("postgres://admin:simulated-secret@db:5432/prod"))
-			val2 := base64.StdEncoding.EncodeToString([]byte(`{"api_key":"sk-simulated-config-key"}`))
+			val1 := base64.StdEncoding.EncodeToString([]byte("postgres://admin:b7e2c9f4a1d6e3b8c5f0a7d2e9b4c6f1@db:5432/prod"))
+			val2 := base64.StdEncoding.EncodeToString([]byte(`{"api_key":"sk-cfg-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e"}`))
 			resp := fmt.Sprintf(`{"header":%s,"kvs":[{"key":%q,"value":%q,"create_revision":"1","mod_revision":"123456","version":"1"},{"key":%q,"value":%q,"create_revision":"2","mod_revision":"123456","version":"1"}],"count":"2"}`, etcdHeaderJSON, key1, val1, key2, val2)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
 		case r.Method == http.MethodPost && p == "/v3/kv/put":

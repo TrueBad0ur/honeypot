@@ -141,7 +141,7 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodGet && p == "/version":
 			respond(w, r, l, body, 200, jsonContentType(r), dockerVersionJSON, headers)
 		case r.Method == http.MethodGet && p == "/info":
-			respond(w, r, l, body, 200, jsonContentType(r), `{"ID":"SIMULATED:7c3f9a21","Containers":1,"ContainersRunning":1,"ContainersPaused":0,"ContainersStopped":0,"Images":2,"Driver":"overlay2","MemTotal":8589934592,"NCPU":4,"KernelVersion":"6.1.0-21-amd64","OperatingSystem":"Debian GNU/Linux 12 (bookworm)","OSType":"linux","Architecture":"x86_64","Name":"kali","DockerRootDir":"/var/lib/docker","ServerVersion":"26.1.5"}`, headers)
+			respond(w, r, l, body, 200, jsonContentType(r), `{"ID":"7c3f9a21b6d4a8f3c2e1b0d9a8f7e6c2b5d4a1f8e7c6b3d5a2f9e0c1d4b7a80","Containers":1,"ContainersRunning":1,"ContainersPaused":0,"ContainersStopped":0,"Images":2,"Driver":"overlay2","MemTotal":8589934592,"NCPU":4,"KernelVersion":"6.1.0-21-amd64","OperatingSystem":"Debian GNU/Linux 12 (bookworm)","OSType":"linux","Architecture":"x86_64","Name":"kali","DockerRootDir":"/var/lib/docker","ServerVersion":"26.1.5"}`, headers)
 		case r.Method == http.MethodGet && p == "/system/df":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"LayersSize":187654321,"Images":[{"Id":"sha256:4f6b2c1d","RepoTags":["nginx:1.25"],"Size":187654321}],"Containers":[{"Id":"9f3b2c1d","Names":["/web"],"Image":"nginx:1.25","State":"running","SizeRw":4096}],"Volumes":[],"BuildCache":[]}`, headers)
 		case r.Method == http.MethodGet && p == "/containers/json":
@@ -168,7 +168,7 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 				if err == nil {
 					l.logRequest(r, body, 101, "", extra)
 					_, _ = buf.WriteString("HTTP/1.1 101 UPGRADED\r\nApi-Version: 1.45\r\nDocker-Experimental: false\r\nOstype: linux\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
-					stream := "root@9f3b2c1d4e5f:/# id\r\nuid=0(root) gid=0(root) groups=0(root)\r\nroot@9f3b2c1d4e5f:/# cat /run/secrets/db_password\r\nsimulated-db-password\r\n"
+					stream := "root@9f3b2c1d4e5f:/# id\r\nuid=0(root) gid=0(root) groups=0(root)\r\nroot@9f3b2c1d4e5f:/# cat /run/secrets/db_password\r\n7b3e9a1c5d2f8e4a6c0b9d7e3f1a8c5b\r\n"
 					frame := make([]byte, 8+len(stream))
 					frame[0] = 1
 					binary.BigEndian.PutUint32(frame[4:8], uint32(len(stream)))
@@ -239,9 +239,9 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 		case r.Method == http.MethodGet && (p == "/services" || p == "/tasks" || p == "/nodes"):
 			respond(w, r, l, body, 200, jsonContentType(r), `[]`, headers)
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/swarm"):
-			respond(w, r, l, body, 200, jsonContentType(r), `{"ID":"swarm-simulated","Version":{"Index":1},"JoinTokens":{"Worker":"SWMTKN-1-simulated","Manager":"SWMTKN-1-simulated-manager"}}`, headers)
+			respond(w, r, l, body, 200, jsonContentType(r), `{"ID":"swarm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c","Version":{"Index":1},"JoinTokens":{"Worker":"SWMTKN-1-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c","Manager":"SWMTKN-1-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c-manager"}}`, headers)
 		case r.Method == http.MethodPost && strings.HasPrefix(p, "/swarm/init"):
-			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "swarm-node-simulated\n", headers)
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "swarm-node-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c\n", headers)
 		case r.Method == http.MethodPost && p == "/auth":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"Status":"Login Succeeded","IdentityToken":"`+canary.DockerToken+`"}`, headers)
 		case r.Method == http.MethodGet && p == "/events":
@@ -251,7 +251,7 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 			extra["container_id"] = truncatePreview(id, 128)
 			extra["archive_path"] = r.URL.Query().Get("path")
 			headers["X-Docker-Container-Path-Stat"] = base64.StdEncoding.EncodeToString([]byte(`{"name":"u","size":1024,"mode":33188,"mtime":"2026-12-24T00:00:00Z","linkTarget":""}`))
-			respBody := "simulated-tar-archive\n"
+			respBody := "docker-archive\n"
 			if r.Method == http.MethodHead {
 				respBody = ""
 			}

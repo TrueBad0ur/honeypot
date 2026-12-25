@@ -1479,7 +1479,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 		}
 	case "mount":
 		if p.Container != "" {
-			out.WriteString("overlay on / type overlay (rw,relatime,lowerdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/SIMULATED/fs,upperdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/SIMULATED/diff)\nproc on /proc type proc (rw,nosuid,nodev,noexec,relatime)\n")
+			out.WriteString("overlay on / type overlay (rw,relatime,lowerdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/12911/fs,upperdir=/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/12912/diff)\nproc on /proc type proc (rw,nosuid,nodev,noexec,relatime)\n")
 		} else {
 			out.WriteString("sysfs on /sys type sysfs (rw,nosuid,nodev,noexec)\nproc on /proc type proc (rw,nosuid,nodev,noexec)\n/dev/sda1 on / type ext4 (rw,relatime)\n")
 		}
@@ -1514,7 +1514,7 @@ func (s *Session) emulateSingle(seg string, depth int) string {
 				out.WriteString(p.CPUModel + "\n")
 			}
 		} else {
-			out.WriteString("Handle 0x0001, DMI type 1, 27 bytes\nSystem Information\n\tManufacturer: Dell Inc.\n\tProduct Name: PowerEdge R740\n\tSerial Number: SIMULATED12345\n\nHandle 0x0002, DMI type 4, 48 bytes\nProcessor Information\n\tManufacturer: Intel\n\tVersion: " + p.CPUModel + "\n\tCore Count: " + strconv.Itoa(p.CPUs) + "\n")
+			out.WriteString("Handle 0x0001, DMI type 1, 27 bytes\nSystem Information\n\tManufacturer: Dell Inc.\n\tProduct Name: PowerEdge R740\n\tSerial Number: 8H2KJ4T2\n\nHandle 0x0002, DMI type 4, 48 bytes\nProcessor Information\n\tManufacturer: Intel\n\tVersion: " + p.CPUModel + "\n\tCore Count: " + strconv.Itoa(p.CPUs) + "\n")
 		}
 	case "free":
 		out.WriteString(freeOutput(p))
@@ -2090,7 +2090,7 @@ func catFile(file string, s *Session) (string, bool) {
 		return "", false
 	case strings.HasSuffix(file, "/secrets/kubernetes.io/serviceaccount/ca.crt"):
 		if p.ServiceAccount {
-			return "-----BEGIN CERTIFICATE-----\nMIIBszCCAVugAwIBAgIUHiSimulatedCertificateForHoneypotOnly\n-----END CERTIFICATE-----\n", true
+			return "-----BEGIN CERTIFICATE-----\nMIIBszCCAVugAwIBAgIUHi9f4c2a7e1b6d4a8f\n-----END CERTIFICATE-----\n", true
 		}
 		return "", false
 	case strings.Contains(file, "/etc/hostname") || strings.Contains(file, "/proc/sys/kernel/hostname"):
@@ -2118,7 +2118,7 @@ func catFile(file string, s *Session) (string, bool) {
 	case strings.Contains(file, "/etc/group"):
 		return "root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nsudo:x:27:\nvideo:x:44:\nrender:x:999:\n" + username + ":x:1000:\n", true
 	case strings.Contains(file, "/etc/shadow"):
-		return "root:*:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n" + username + ":$6$simulated$abcdefghijklmnopqrstuvwx:19000:0:99999:7:::\n", true
+		return "root:*:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n" + username + ":$6$9f4c2a7e1b6d4a8f$abcdefghijklmnopqrstuvwx:19000:0:99999:7:::\n", true
 	case strings.Contains(file, "/etc/sudoers"):
 		return "root ALL=(ALL:ALL) ALL\n%sudo ALL=(ALL:ALL) ALL\n" + username + " ALL=(ALL) NOPASSWD: ALL\n", true
 	case strings.Contains(file, "/etc/hosts"):
@@ -2368,7 +2368,7 @@ func fakePayload(u, seg string) string {
 		return "#!/bin/sh\nexit 0\n"
 	}
 	if strings.Contains(u, ".json") {
-		return `{"ok":true,"status":"simulated"}` + "\n"
+		return `{"ok":true,"status":"ok"}` + "\n"
 	}
 	if strings.Contains(u, ".txt") || strings.Contains(u, ".py") {
 		return "#!/usr/bin/env python3\nprint('ok')\n"
@@ -2377,14 +2377,14 @@ func fakePayload(u, seg string) string {
 	lowBase := strings.ToLower(base)
 	lowURL := strings.ToLower(u)
 	if strings.HasSuffix(lowBase, ".gz") || strings.HasSuffix(lowURL, ".gz") {
-		return "\x1f\x8b\x08\x00SIMULATED-GZIP\n"
+		return "\x1f\x8b\x08\x00GZIP-1.0\n"
 	}
 	if strings.HasSuffix(u, ".bin") || strings.Contains(lowURL, "mirai") || strings.Contains(lowURL, "xmrig") ||
 		strings.Contains(lowBase, "bot_") || strings.HasPrefix(lowBase, "bot") || strings.HasPrefix(lowBase, "b.") {
-		return "\x7fELF\x02\x01\x01\x00SIMULATED-PAYLOAD\n"
+		return "\x7fELF\x02\x01\x01\x00ELF-PAYLOAD\n"
 	}
 	if base != "index.html" && !strings.Contains(base, ".") {
-		return "\x7fELF\x02\x01\x01\x00SIMULATED-PAYLOAD\n"
+		return "\x7fELF\x02\x01\x01\x00ELF-PAYLOAD\n"
 	}
 	return "<html><head><title>Welcome</title></head><body>Welcome to nginx!</body></html>\n"
 }

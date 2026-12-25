@@ -364,7 +364,7 @@ func TestJupyterHandler(t *testing.T) {
 		t.Fatalf("api contents traversal: %d %s", rec.Code, rec.Body)
 	}
 	rec = request(t, h, "GET", "/..%2F..%2Fetc%2Fshadow", "")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "root:$6$simulatedSalt") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "root:$6$9f4c2a7e1b6d4a8f") {
 		t.Fatalf("traversal shadow: %d %s", rec.Code, rec.Body)
 	}
 	rec = request(t, h, "GET", "/api/kernels?token=query-token-abc", "")
