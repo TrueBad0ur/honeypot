@@ -100,6 +100,9 @@
   tbody tr.event-row:hover { background:var(--panel); }
   td.time, td.mono { white-space:nowrap; }
   td.path { max-width:520px; word-break:break-all; }
+  .astra-msg { display:inline-block; max-width:100%; background:var(--panel2); border-left:3px solid var(--accent); border-radius:4px; padding:4px 8px; margin:0 0 4px; color:var(--fg); font-weight:600; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .astra-msg-label { display:block; color:var(--accent); font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; margin-bottom:2px; }
+  pre.astra-detail-msg { border-left:3px solid var(--accent); background:var(--panel2); font-weight:600; max-height:240px; }
   .svc-badge { display:inline-block; font-weight:600; padding:1px 6px; border:1px solid var(--border); border-radius:4px; white-space:nowrap; }
   .svc-ssh { color:#d2a8ff; } .svc-ollama { color:#3fb950; } .svc-docker { color:#58a6ff; } .svc-jenkins { color:#f0883e; }
   .svc-kubernetes { color:#79c0ff; } .svc-etcd { color:#ffa657; } .svc-comfyui { color:#ff7b72; } .svc-jupyter { color:#f2cc60; }
@@ -455,8 +458,72 @@ function protoMethodCell(ev) {
   return td;
 }
 
+function contentToText(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map(item => {
+      if (typeof item === 'string') return item;
+      if (!item || typeof item !== 'object') return '';
+      return item.text || item.input_text || contentToText(item.content) || '';
+    }).filter(Boolean).join('\n');
+  }
+  if (value && typeof value === 'object') return value.text || contentToText(value.content) || '';
+  return '';
+}
+
+function astraUserMessage(ev) {
+  if (!ev || (ev.service || '') !== 'astra' || ev.method !== 'POST' || !ev.body) return '';
+  let data;
+  try { data = JSON.parse(ev.body); } catch (_) { return ''; }
+  if (!data || typeof data !== 'object') return '';
+  const pickMessages = list => {
+    if (!Array.isArray(list)) return '';
+    const pick = preferUser => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const m = list[i];
+        if (typeof m === 'string') {
+          if (preferUser) return m;
+          continue;
+        }
+        if (!m || typeof m !== 'object') continue;
+        const role = String(m.role || m.type || '').toLowerCase();
+        if (preferUser && role && role !== 'user' && role !== 'human' && role !== 'input') continue;
+        const text = contentToText(m.content != null ? m.content : (m.text != null ? m.text : m.message));
+        if (text) return text;
+      }
+      return '';
+    };
+    return pick(true) || pick(false);
+  };
+  let msg = pickMessages(data.messages);
+  if (!msg && Array.isArray(data.input)) msg = pickMessages(data.input);
+  if (!msg && data.input != null) msg = contentToText(data.input);
+  if (!msg && typeof data.prompt === 'string') msg = data.prompt;
+  if (!msg && typeof data.content === 'string') msg = data.content;
+  if (!msg && typeof data.text === 'string') msg = data.text;
+  if (!msg && typeof data.query === 'string') msg = data.query;
+  if (!msg && typeof data.message === 'string') msg = data.message;
+  return String(msg || '').trim();
+}
+
+function astraMessagePreview(text, max) {
+  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  return flat.length > max ? flat.slice(0, max) + '…' : flat;
+}
+
 function pathCell(ev) {
   const ex = ev.extra || {};
+  const astraMsg = astraUserMessage(ev);
+  if (astraMsg) {
+    const td = el('td', null, 'path');
+    const box = el('div', null, 'astra-msg');
+    box.appendChild(el('span', 'user message', 'astra-msg-label'));
+    box.appendChild(document.createTextNode(astraMessagePreview(astraMsg, 260)));
+    box.title = astraMsg;
+    td.appendChild(box);
+    td.appendChild(el('div', 'POST ' + (ev.path || ''), 'muted small'));
+    return td;
+  }
   if ((ev.service || '') === 'ssh' || (ev.service || '') === 'telnet') {
     const td = el('td', null, 'path');
     if (ev.method === 'handshake') {
@@ -955,6 +1022,10 @@ function buildDetailRow(ev) {
   });
   box.appendChild(meta);
 
+  const astraMsg = astraUserMessage(ev);
+  if (astraMsg) {
+    detailSection(box, 'User message', el('pre', astraMsg, 'astra-detail-msg'));
+  }
   if (ev.artifacts && ev.artifacts.length) {
     const artWrap = document.createElement('div');
     ev.artifacts.forEach(a => {

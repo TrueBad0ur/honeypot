@@ -54,6 +54,15 @@ type Store struct {
 	mu           sync.Mutex
 	cache        map[string]cacheEntry
 	manifestMu   sync.Mutex
+	captureOnce  sync.Once
+	captureQueue chan captureJob
+}
+
+type captureJob struct {
+	remoteIP      string
+	rawURL        string
+	suggestedName string
+	source        string
 }
 
 var (
@@ -625,4 +634,28 @@ func (s *Store) Download(remoteIP, rawURL, suggestedName, source string) ([]byte
 		return nil, 0, err
 	}
 	return res.Content, res.Size, nil
+}
+
+// Capture queues a URL for asynchronous download into the same per-IP
+// files/manifest layout used for shell downloads. The queue is bounded so
+// hostile HTTP bodies cannot spawn unbounded fetch goroutines.
+func (s *Store) Capture(remoteIP, rawURL, suggestedName, source string) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return
+	}
+	s.captureOnce.Do(func() {
+		s.captureQueue = make(chan captureJob, 256)
+		for range 2 {
+			go func() {
+				for job := range s.captureQueue {
+					_, _ = s.Fetch(job.remoteIP, job.rawURL, job.suggestedName, job.source)
+				}
+			}()
+		}
+	})
+	select {
+	case s.captureQueue <- captureJob{remoteIP: remoteIP, rawURL: rawURL, suggestedName: suggestedName, source: source}:
+	default:
+	}
 }

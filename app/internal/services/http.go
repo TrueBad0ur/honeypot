@@ -122,6 +122,30 @@ var probeLoginPaths = map[string]bool{
 	"/webpages/login.html":         true,
 	"/console/login/LoginForm.jsp": true,
 	"/boaform/adminformLogout//boaform/admin/login.asp": true,
+	"/manager/html":   true,
+	"/manager/status": true,
+	"/admin/":         true,
+	"/admin-console/": true,
+	"/web-console/":   true,
+	"/webmail/":       true,
+	"/mail/":          true,
+	"/roundcube/":     true,
+	"/phpmyadmin":     true,
+	"/phpmyadmin2":    true,
+	"/pma":            true,
+	"/mysql":          true,
+	"/dbadmin":        true,
+	"/myadmin":        true,
+	"/nagios/":        true,
+	"/nagiosxi/":      true,
+	"/zabbix/":        true,
+	"/jmx-console/":   true,
+	"/jobs/":          true,
+	"/adminer/":       true,
+	"/plesk/":         true,
+	"/panel/":         true,
+	"/cgit/":          true,
+	"/git/cgit/":      true,
 }
 
 // withHTTPProbes answers common scanner probes (PRI *, Vite dev-server paths)
@@ -366,6 +390,7 @@ func (l *requestLogger) logRequest(r *http.Request, body string, status int, res
 	for k, v := range headers {
 		reqBytes += len(k) + len(v) + 4
 	}
+	artifacts := loot.Extract(body + " " + r.URL.RequestURI())
 	ev := servicelog.Event{
 		Time:       time.Now().Unix(),
 		Service:    l.service,
@@ -382,13 +407,14 @@ func (l *requestLogger) logRequest(r *http.Request, body string, status int, res
 		Headers:    headers,
 		Body:       body,
 		Response:   response,
-		Artifacts:  loot.Extract(body + " " + r.URL.RequestURI()),
+		Artifacts:  artifacts,
 		Extra:      merged,
 	}
 	if err := l.log.Write(ev); err != nil {
 		// Best-effort: never crash a honeypot listener because logging failed.
 		_ = err
 	}
+	captureRequestPayloads(l.log, l.service, ip, artifacts)
 }
 
 func respond(w http.ResponseWriter, r *http.Request, l *requestLogger, reqBody string, status int, contentType string, body string, headers map[string]string) {

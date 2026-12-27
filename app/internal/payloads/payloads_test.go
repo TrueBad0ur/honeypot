@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestStoreDownloadsPerIPAndCaches(t *testing.T) {
@@ -97,6 +98,36 @@ func TestStoreBlocksPrivateTargets(t *testing.T) {
 	}
 	if _, err := store.Fetch("203.0.113.7", "file:///etc/passwd", "passwd", "wget"); err == nil {
 		t.Fatal("downloaded file scheme")
+	}
+}
+
+func TestStoreCaptureAsync(t *testing.T) {
+	requested := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested <- struct{}{}
+		_, _ = w.Write([]byte("\x7fELFcaptured"))
+	}))
+	defer srv.Close()
+
+	logsDir := t.TempDir()
+	base := filepath.Join(logsDir, "files")
+	store := newStore(base, true)
+	store.Capture("203.0.113.7", srv.URL+"/spider.x86_64", "", "http:astra")
+	select {
+	case <-requested:
+	case <-time.After(3 * time.Second):
+		t.Fatal("capture did not fetch URL")
+	}
+	target := filepath.Join(base, "203.0.113.7", "spider.x86_64")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if data, err := os.ReadFile(target); err == nil && string(data) == "\x7fELFcaptured" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("captured payload file not written")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

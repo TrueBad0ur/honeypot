@@ -97,7 +97,7 @@ func AstraHandler(log *servicelog.Log) http.Handler {
 			respondExtra(w, r, l, body, 200, jsonContentType(r), astraModelsJSON(), headers, extra)
 		case isGet && p == "/api/tags":
 			respondExtra(w, r, l, body, 200, jsonContentType(r), astraTagsJSON(), headers, extra)
-		case isGet && (p == "/api/version" || p == "/version"):
+		case isGet && (p == "/api/version" || p == "/api/v1/version" || p == "/version" || p == "/system_stats"):
 			resp := fmt.Sprintf(`{"version":"6.3.0","model":%q,"model_id":%q,"latest":true}`, astraModelName, astraModelID)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
 		case isGet && (p == "/api/status" || p == "/status" || p == "/health" || p == "/healthz" || p == "/api/health" || p == "/api/auth/status"):
