@@ -100,9 +100,9 @@
   tbody tr.event-row:hover { background:var(--panel); }
   td.time, td.mono { white-space:nowrap; }
   td.path { max-width:520px; word-break:break-all; }
-  .astra-msg { display:inline-block; max-width:100%; background:var(--panel2); border-left:3px solid var(--accent); border-radius:4px; padding:4px 8px; margin:0 0 4px; color:var(--fg); font-weight:600; white-space:pre-wrap; overflow-wrap:anywhere; }
-  .astra-msg-label { display:block; color:var(--accent); font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; margin-bottom:2px; }
-  pre.astra-detail-msg { border-left:3px solid var(--accent); background:var(--panel2); font-weight:600; max-height:240px; }
+  .request-msg { display:inline-block; max-width:100%; background:var(--panel2); border-left:3px solid var(--accent); border-radius:4px; padding:4px 8px; margin:0 0 4px; color:var(--fg); font-weight:600; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .request-msg-label { display:block; color:var(--accent); font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; margin-bottom:2px; }
+  pre.request-detail-msg { border-left:3px solid var(--accent); background:var(--panel2); font-weight:600; max-height:240px; }
   .svc-badge { display:inline-block; font-weight:600; padding:1px 6px; border:1px solid var(--border); border-radius:4px; white-space:nowrap; }
   .svc-ssh { color:#d2a8ff; } .svc-ollama { color:#3fb950; } .svc-docker { color:#58a6ff; } .svc-jenkins { color:#f0883e; }
   .svc-kubernetes { color:#79c0ff; } .svc-etcd { color:#ffa657; } .svc-comfyui { color:#ff7b72; } .svc-jupyter { color:#f2cc60; }
@@ -471,8 +471,9 @@ function contentToText(value) {
   return '';
 }
 
-function astraUserMessage(ev) {
-  if (!ev || (ev.service || '') !== 'astra' || ev.method !== 'POST' || !ev.body) return '';
+const USER_MESSAGE_SERVICES = new Set(['astra', 'ollama', 'litellm']);
+function userMessageFromEvent(ev) {
+  if (!ev || !USER_MESSAGE_SERVICES.has(String(ev.service || '').toLowerCase()) || ev.method !== 'POST' || !ev.body) return '';
   let data;
   try { data = JSON.parse(ev.body); } catch (_) { return ''; }
   if (!data || typeof data !== 'object') return '';
@@ -506,20 +507,20 @@ function astraUserMessage(ev) {
   return String(msg || '').trim();
 }
 
-function astraMessagePreview(text, max) {
+function messagePreview(text, max) {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
   return flat.length > max ? flat.slice(0, max) + '…' : flat;
 }
 
 function pathCell(ev) {
   const ex = ev.extra || {};
-  const astraMsg = astraUserMessage(ev);
-  if (astraMsg) {
+  const userMessage = userMessageFromEvent(ev);
+  if (userMessage) {
     const td = el('td', null, 'path');
-    const box = el('div', null, 'astra-msg');
-    box.appendChild(el('span', 'user message', 'astra-msg-label'));
-    box.appendChild(document.createTextNode(astraMessagePreview(astraMsg, 260)));
-    box.title = astraMsg;
+    const box = el('div', null, 'request-msg');
+    box.appendChild(el('span', 'user message', 'request-msg-label'));
+    box.appendChild(document.createTextNode(messagePreview(userMessage, 260)));
+    box.title = userMessage;
     td.appendChild(box);
     td.appendChild(el('div', 'POST ' + (ev.path || ''), 'muted small'));
     return td;
@@ -1022,9 +1023,9 @@ function buildDetailRow(ev) {
   });
   box.appendChild(meta);
 
-  const astraMsg = astraUserMessage(ev);
-  if (astraMsg) {
-    detailSection(box, 'User message', el('pre', astraMsg, 'astra-detail-msg'));
+  const userMessage = userMessageFromEvent(ev);
+  if (userMessage) {
+    detailSection(box, 'User message', el('pre', userMessage, 'request-detail-msg'));
   }
   if (ev.artifacts && ev.artifacts.length) {
     const artWrap = document.createElement('div');

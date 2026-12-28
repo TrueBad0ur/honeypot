@@ -68,7 +68,7 @@ Features:
 - charts/stats: totals, per-service, per-country, per-day, artifact types, top IPs, and a clickable world map heatmap of requests by country that follows the active filters (rebuilt after the log table on Apply/live refresh; clicking a country filters it, clicking it again or using Clear removes the country filter)
 - disk usage card: free space, total/used and percent for the logs filesystem (`df -h` style)
 - click an IP for a cross-service dossier (country/ASN/org, first/last, per-service counts, usernames, unique artifacts, recent events)
-- expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint; Astra `POST` rows highlight the extracted user message (from `messages`, `prompt`, `input` or function `content`) instead of requiring JSON digging
+- expandable event details: body, response, all headers, extra, artifacts, timing/bytes/conn id/fingerprint; Astra/Ollama/LiteLLM `POST` rows highlight the extracted user message (from `messages`, `prompt`, `input` or function `content`) instead of requiring JSON digging
 - export matching events to JSON or CSV
 - viewer login audit: failed/successful Basic Auth attempts logged to `viewer.jsonl`
 - canary panel: shows recent reuse of planted credentials (Kubernetes kubeconfig/service account tokens, Docker registry/auth tokens, etcd credentials, Jenkins/GitHub/Telegram/OpenAI tokens, Jupyter/LiteLLM tokens) on any HTTP service; hits are also recorded as `canary` events. Shows five rows with internal scrolling and a **View all / Collapse** toggle; click a hit to filter the log table to the target service/IP/time window and expand the matching request details
