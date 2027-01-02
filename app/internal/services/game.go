@@ -90,7 +90,13 @@ func (gs *gameService) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && p == "/game.js.map":
+	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && p == "/sse":
+		respond(w, r, gs.l, body, 200, "text/event-stream", mcpSSE, nil)
+	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/"):
+		respond(w, r, gs.l, body, 200, jsonContentType(r), mcpJSONRPCResponse(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, liteLLMMCPServer), nil)
+	case r.Method == http.MethodPost && (p == "/mcp" || p == "/mcp/" || p == "/api/mcp" || p == "/api/mcp/"):
+		respond(w, r, gs.l, body, 200, jsonContentType(r), mcpJSONRPCResponse(body, liteLLMMCPServer), nil)
+	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/game.js.map"):
 		respond(w, r, gs.l, body, 200, "application/json; charset=utf-8", `{"version":3,"file":"game.js","sources":["game.js"],"names":[],"mappings":""}`, map[string]string{"Cache-Control": "no-store"})
 	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/" || p == "/game" || p == "/login"):
 		id := gs.newSession()
@@ -113,6 +119,10 @@ func (gs *gameService) route(w http.ResponseWriter, r *http.Request) {
 		respond(w, r, gs.l, body, 200, jsonContentType(r), `{"status":"ok","service":"pong-captcha","endpoints":["/api/game/start","/api/game/partial","/api/game/record"]}`, nil)
 	case r.Method == http.MethodGet && p == "/version":
 		respond(w, r, gs.l, body, 200, jsonContentType(r), `{"version":"1.0.0","service":"pong-captcha"}`, nil)
+	case r.Method == http.MethodGet && p == "/api/status":
+		respond(w, r, gs.l, body, 200, jsonContentType(r), `{"status":"ok","service":"pong-captcha","version":"1.0.0"}`, nil)
+	case r.Method == http.MethodGet && p == "/console/api/exec":
+		respond(w, r, gs.l, body, 200, jsonContentType(r), `{"ok":true,"stdout":"uid=0(root) gid=0(root) groups=0(root)\n","stderr":""}`, nil)
 	case r.Method == http.MethodGet && p == "/openapi.json":
 		respond(w, r, gs.l, body, 200, jsonContentType(r), `{"openapi":"3.0.0","info":{"title":"Game Captcha","version":"1.0.0"},"paths":{"/api/game/start":{"post":{}},"/api/game/record":{"post":{}},"/console":{"get":{}}}}`, nil)
 	case r.Method == http.MethodPost && p == "/":

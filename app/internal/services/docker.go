@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -234,8 +235,17 @@ func DockerHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 201, jsonContentType(r), `{"Driver":"local","Mountpoint":"/var/lib/docker/volumes/data/_data","Name":"data","Options":{},"Scope":"local"}`, headers)
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/volumes/"):
 			respond(w, r, l, body, 200, jsonContentType(r), `{"Driver":"local","Mountpoint":"/var/lib/docker/volumes/data/_data","Name":"data","Options":{},"Scope":"local"}`, headers)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/json"):
+			id := strings.TrimSuffix(strings.TrimPrefix(p, "/exec/"), "/json")
+			resp := fmt.Sprintf(`{"ID":%q,"Running":false,"ExitCode":0,"ProcessConfig":{"entrypoint":["/bin/sh"],"arguments":["-c","id"]},"OpenStdin":false,"OpenStderr":true,"OpenStdout":true,"CanRemove":false,"ContainerID":"9f3b2c1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b","DetachKeys":""}`, id)
+			respond(w, r, l, body, 200, jsonContentType(r), resp, headers)
 		case r.Method == http.MethodGet && p == "/secrets":
 			respond(w, r, l, body, 200, jsonContentType(r), dockerSecretsJSON, headers)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/secrets/"):
+			name := strings.TrimPrefix(p, "/secrets/")
+			extra := map[string]string{"secret_name": truncatePreview(name, 256)}
+			resp := fmt.Sprintf(`{"ID":"sec_%s","Version":{"Index":1},"CreatedAt":"2026-12-01T00:00:00Z","UpdatedAt":"2026-12-01T00:00:00Z","Spec":{"Name":%s,"Labels":{}}}`, serviceUUID(name)[:12], jsonString(name))
+			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
 		case r.Method == http.MethodGet && p == "/configs":
 			respond(w, r, l, body, 200, jsonContentType(r), `[]`, headers)
 		case r.Method == http.MethodGet && (p == "/services" || p == "/tasks" || p == "/nodes"):

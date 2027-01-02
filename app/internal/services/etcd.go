@@ -259,8 +259,12 @@ func EtcdHandler(log *servicelog.Log) http.Handler {
 			}
 			resp := fmt.Sprintf(`{"header":%s}`, etcdHeaderJSON)
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
-		case r.Method == http.MethodGet && p == "/v3/maintenance/status":
+		case (r.Method == http.MethodGet || r.Method == http.MethodPost) && p == "/v3/maintenance/status":
 			respond(w, r, l, body, 200, jsonContentType(r), etcdMaintenanceStatusJSON, headers)
+		case (r.Method == http.MethodGet || r.Method == http.MethodPost) && (p == "/v3/member/list" || p == "/v3/cluster/member/list"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"header":{"cluster_id":"14841639068965178418","member_id":"10276657743932975437","revision":"42","raft_term":"3"},"members":[{"ID":"10276657743932975437","name":"etcd-prod-1","peerURLs":["http://etcd:2380"],"clientURLs":["http://etcd:2379"]}]}`, headers)
+		case (r.Method == http.MethodGet || r.Method == http.MethodPost) && p == "/v3/kv/range":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"header":{"cluster_id":"14841639068965178418","member_id":"10276657743932975437","revision":"42","raft_term":"3"},"kvs":[],"count":"0"}`, headers)
 		default:
 			respond(w, r, l, body, 404, jsonContentType(r), `{"error":"not found","code":404,"message":"etcdserver: requested resource not found"}`, headers)
 		}

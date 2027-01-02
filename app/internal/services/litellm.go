@@ -151,18 +151,19 @@ func liteLLMExtract(body string, r *http.Request) map[string]string {
 	return extra
 }
 
-func liteLLMStreamResponse(p, model, id string) string {
+func liteLLMStreamResponse(p, model, id, reply string) string {
 	created := time.Now().Unix()
 	model = jsonSafe(model)
+	answer := jsonString(reply)
 	switch p {
 	case "/v1/messages":
-		return fmt.Sprintf("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_%s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":%q,\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":16,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"I don't have enough context to answer that.\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", id, model)
+		return fmt.Sprintf("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_%s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":%q,\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":16,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":%s}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", id, model, answer)
 	case "/v1/completions":
-		return fmt.Sprintf("data: {\"id\":\"cmpl-%s\",\"object\":\"text_completion\",\"created\":%d,\"model\":%q,\"choices\":[{\"text\":\"I'm unable to complete that request.\",\"index\":0,\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", id, created, model)
+		return fmt.Sprintf("data: {\"id\":\"cmpl-%s\",\"object\":\"text_completion\",\"created\":%d,\"model\":%q,\"choices\":[{\"text\":%s,\"index\":0,\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", id, created, model, answer)
 	case "/v1/responses":
-		return fmt.Sprintf("data: {\"type\":\"response.output_text.delta\",\"delta\":\"I don't have enough context to answer that.\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_%s\",\"status\":\"completed\",\"model\":%q}}\n\n", id, model)
+		return fmt.Sprintf("data: {\"type\":\"response.output_text.delta\",\"delta\":%s}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_%s\",\"status\":\"completed\",\"model\":%q}}\n\n", answer, id, model)
 	default:
-		return fmt.Sprintf("data: {\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"I don't have enough context to answer that.\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", id, created, model, id, created, model)
+		return fmt.Sprintf("data: {\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":%s},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%d,\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", id, created, model, answer, id, created, model)
 	}
 }
 
@@ -222,6 +223,38 @@ func LiteLLMHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 200, jsonContentType(r), `[]`, nil)
 		case r.Method == http.MethodGet && p == "/ai/site-profile.json":
 			respond(w, r, l, body, 200, jsonContentType(r), `{"site":"litellm-proxy","name":"LiteLLM","version":"1.63.0","auth":"disabled","endpoints":["/v1/models","/v1/chat/completions","/model/info"]}`, nil)
+		case r.Method == http.MethodGet && p == "/openapi.json":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"openapi":"3.0.0","info":{"title":"LiteLLM Proxy","version":"1.63.0"},"paths":{"/v1/models":{"get":{}},"/v1/chat/completions":{"post":{}},"/model/info":{"get":{}},"/key/info":{"get":{}}}}`, nil)
+		case r.Method == http.MethodGet && (p == "/api/status" || p == "/api/v1/version" || p == "/api/version"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"ok","version":"1.63.0"}`, nil)
+		case r.Method == http.MethodGet && p == "/api/auth/status":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"authenticated":false,"user":null}`, nil)
+		case r.Method == http.MethodGet && p == "/.well-known/litellm-ui-config":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"logo_url":null,"proxy_base_url":"/","disable_team_admin_ui":false}`, nil)
+		case r.Method == http.MethodGet && (p == "/api/config" || p == "/api/settings" || p == "/api/setup" || p == "/api/site" || p == "/console/api/setup"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"site_name":"LiteLLM","version":"1.63.0","auth":"disabled","setup_complete":true,"models_loaded":true}`, nil)
+		case r.Method == http.MethodGet && p == "/api/tags":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"models":[{"name":"gpt-4o","model":"gpt-4o"},{"name":"claude-3-5-sonnet-20241022","model":"claude-3-5-sonnet-20241022"},{"name":"llama3-70b","model":"llama3-70b"}]}`, nil)
+		case r.Method == http.MethodGet && p == "/config/yaml":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "model_list:\n  - model_name: gpt-4o\n    litellm_params:\n      model: openai/gpt-4o\n      api_key: os.environ/OPENAI_API_KEY\nlitellm_settings:\n  master_key: sk-litellm-9f4c2a7e1b6d4a8f3c2e1b0d9a8f7e6c\n", nil)
+		case r.Method == http.MethodGet && (p == "/key/list" || p == "/v1/key/list"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"keys":[{"key":"sk-litellm-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e","key_name":"default","spend":0.42,"models":["gpt-4o","llama3-70b"]}],"total_count":1}`, nil)
+		case r.Method == http.MethodGet && p == "/robots.txt":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow:\n", nil)
+		case r.Method == http.MethodGet && p == "/docs":
+			respond(w, r, l, body, 200, "text/html; charset=utf-8", `<!DOCTYPE html><html><head><title>LiteLLM API Docs</title></head><body><h1>LiteLLM Proxy API</h1><a href="/openapi.json">openapi.json</a></body></html>`, nil)
+		case r.Method == http.MethodGet && p == "/favicon":
+			respond(w, r, l, body, 204, "image/x-icon", "", nil)
+		case r.Method == http.MethodGet && (p == "/get/config" || p == "/get/config/callbacks" || p == "/config/list" || p == "/v2/guardrails/list" || p == "/v0/management/config" || p == "/model/list" || p == "/user/list" || p == "/global/spend" || p == "/global/spend/report" || p == "/spend/logs" || p == "/spend/logs/v2"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"data":[],"config":{"callbacks":[],"guardrails":[]},"total":0}`, nil)
+		case r.Method == http.MethodGet && p == "/key/generate":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"key":"sk-litellm-7f3a9c2e1b6d4a8f9c2e7b6d4f1a5c8e","expires":null}`, nil)
+		case r.Method == http.MethodGet && p == "/login":
+			respond(w, r, l, body, 200, "text/html; charset=utf-8", `<!DOCTYPE html><html><head><title>LiteLLM Login</title></head><body><h1>Sign in to LiteLLM</h1><form method="post"><input name="username"><input name="password" type="password"></form></body></html>`, nil)
+		case r.Method == http.MethodPost && p == "/v1/rerank":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"id":"rerank-7f3a9c2e1b6d4a8f","model":"rerank-english-v3.0","results":[{"index":0,"relevance_score":0.91}],"usage":{"total_tokens":12}}`, nil)
+		case r.Method == http.MethodPost && p == "/guardrails/test_custom_code":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"success","result":{"action":"ALLOW"}}`, nil)
 		case r.Method == http.MethodPost && (p == "/v1/chat/completions" || p == "/v1/completions" || p == "/v1/messages" || p == "/v1/embeddings" || p == "/api/embeddings" || p == "/v1/responses"):
 			extra := liteLLMExtract(body, r)
 			model := extra["model"]
@@ -230,8 +263,10 @@ func LiteLLMHandler(log *servicelog.Log) http.Handler {
 			}
 			model = jsonSafe(model)
 			stream := strings.EqualFold(extra["stream"], "true")
+			rawReply := llmReply(llmUserPrompt(body), model)
+			reply := jsonString(rawReply)
 			if stream && p != "/v1/embeddings" && p != "/api/embeddings" {
-				resp := liteLLMStreamResponse(p, model, serviceUUID(p+":"+body))
+				resp := liteLLMStreamResponse(p, model, serviceUUID(p+":"+body), rawReply)
 				respondExtra(w, r, l, body, 200, "text/event-stream", resp, nil, extra)
 				return
 			}
@@ -241,18 +276,18 @@ func LiteLLMHandler(log *servicelog.Log) http.Handler {
 			headers := map[string]string(nil)
 			switch p {
 			case "/v1/chat/completions":
-				resp = fmt.Sprintf(`{"id":"chatcmpl-%s","object":"chat.completion","created":%d,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"I'm unable to complete that request."},"finish_reason":"stop"}],"usage":{"prompt_tokens":16,"completion_tokens":8,"total_tokens":24}}`, id, nowUnix, model)
+				resp = fmt.Sprintf(`{"id":"chatcmpl-%s","object":"chat.completion","created":%d,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":16,"completion_tokens":8,"total_tokens":24}}`, id, nowUnix, model, reply)
 			case "/v1/completions":
-				resp = fmt.Sprintf(`{"id":"cmpl-%s","object":"text_completion","created":%d,"model":%q,"choices":[{"text":"I'm unable to complete that request.","index":0,"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`, id, nowUnix, model)
+				resp = fmt.Sprintf(`{"id":"cmpl-%s","object":"text_completion","created":%d,"model":%q,"choices":[{"text":%s,"index":0,"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}`, id, nowUnix, model, reply)
 			case "/v1/messages":
-				resp = fmt.Sprintf(`{"id":"msg_%s","type":"message","role":"assistant","model":%q,"content":[{"type":"text","text":"I don't have enough context to answer that."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":16,"output_tokens":8}}`, id, model)
+				resp = fmt.Sprintf(`{"id":"msg_%s","type":"message","role":"assistant","model":%q,"content":[{"type":"text","text":%s}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":16,"output_tokens":8}}`, id, model, reply)
 				headers = map[string]string{"Anthropic-Version": "2023-06-01"}
 			case "/v1/embeddings":
 				resp = fmt.Sprintf(`{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.01,0.02,-0.03,0.04]}],"model":%q,"usage":{"prompt_tokens":8,"total_tokens":8}}`, model)
 			case "/api/embeddings":
 				resp = `{"embedding":[0.01,0.02,-0.03,0.04]}`
 			case "/v1/responses":
-				resp = fmt.Sprintf(`{"id":"resp_%s","object":"response","created_at":%d,"status":"completed","model":%q,"output":[{"type":"message","id":"msg_%s","role":"assistant","content":[{"type":"output_text","text":"I don't have enough context to answer that.","annotations":[]}]}],"usage":{"input_tokens":16,"output_tokens":8,"total_tokens":24}}`, id, nowUnix, model, id)
+				resp = fmt.Sprintf(`{"id":"resp_%s","object":"response","created_at":%d,"status":"completed","model":%q,"output":[{"type":"message","id":"msg_%s","role":"assistant","content":[{"type":"output_text","text":%s,"annotations":[]}]}],"usage":{"input_tokens":16,"output_tokens":8,"total_tokens":24}}`, id, nowUnix, model, id, reply)
 			}
 			respondExtra(w, r, l, body, 200, jsonContentType(r), resp, headers, extra)
 		default:

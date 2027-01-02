@@ -164,6 +164,28 @@ func ComfyUIHandler(log *servicelog.Log) http.Handler {
 			respond(w, r, l, body, 204, "image/x-icon", "", nil)
 		case r.Method == http.MethodGet && p == "/system_stats":
 			respond(w, r, l, body, 200, jsonContentType(r), comfySystemStatsJSON, nil)
+		case r.Method == http.MethodGet && p == "/internal/folder_paths":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"checkpoints":["/models/checkpoints"],"clip":["/models/clip"],"vae":["/models/vae"],"loras":["/models/loras"],"output_directory":"/output","input_directory":"/input"}`, nil)
+		case r.Method == http.MethodGet && (p == "/manager/version" || p == "/v2/manager/version"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"version":"3.26.0"}`, nil)
+		case r.Method == http.MethodGet && (p == "/manager" || p == "/node"):
+			respond(w, r, l, body, 200, "text/html; charset=utf-8", comfyPage, nil)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/object_info/"):
+			name := strings.TrimPrefix(p, "/object_info/")
+			resp := fmt.Sprintf(`{"%s":{"input":{"required":{}},"output":["STRING"],"name":%s}}`, name, jsonString(name))
+			respond(w, r, l, body, 200, jsonContentType(r), resp, nil)
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/file_browser/list"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"files":[],"folders":["checkpoints","loras","vae"],"path":"."}`, nil)
+		case r.Method == http.MethodGet && p == "/kotari/system_info":
+			respond(w, r, l, body, 200, jsonContentType(r), comfySystemStatsJSON, nil)
+		case r.Method == http.MethodGet && p == "/robots.txt":
+			respond(w, r, l, body, 200, "text/plain; charset=utf-8", "User-agent: *\nDisallow:\n", nil)
+		case r.Method == http.MethodPost && p == "/customnode/install/git_url":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"success","message":"custom node installed"}`, nil)
+		case r.Method == http.MethodPost && strings.HasPrefix(p, "/userdata/"):
+			respond(w, r, l, body, 200, jsonContentType(r), `{"status":"ok"}`, nil)
+		case r.Method == http.MethodGet && p == "/prompt":
+			respond(w, r, l, body, 200, jsonContentType(r), `{"queue":[]}`, nil)
 		case r.Method == http.MethodGet && p == "/queue":
 			respond(w, r, l, body, 200, jsonContentType(r), comfyQueueJSON, nil)
 		case r.Method == http.MethodGet && p == "/history":

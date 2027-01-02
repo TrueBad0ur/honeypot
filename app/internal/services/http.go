@@ -177,6 +177,14 @@ func withHTTPProbes(log *servicelog.Log, service, protocol string, next http.Han
 			send(200, "text/plain; charset=utf-8", "ok\n", nil)
 			return
 		}
+		if r.Method == http.MethodOptions {
+			sendWithHeaders(200, "text/plain; charset=utf-8", "", map[string]string{"Allow": "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"}, map[string]string{"probe": "options"})
+			return
+		}
+		if r.Method == "PROPFIND" {
+			sendWithHeaders(207, "application/xml; charset=utf-8", `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"></d:multistatus>`, nil, map[string]string{"probe": "propfind"})
+			return
+		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			switch {
 			case p == "/@vite/client":
